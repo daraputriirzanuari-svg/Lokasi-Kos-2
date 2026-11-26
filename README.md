@@ -1,0 +1,117 @@
+# WebGIS Pemetaan Kos UBB
+
+Aplikasi WebGIS untuk mencari dan memetakan rumah kos di sekitar Universitas Bangka Belitung (UBB), Desa Balunijuk, Kecamatan Merawang. Peta menampilkan lokasi kos, zona keamanan, fasilitas kampus, serta informasi akses dan pengajuan survey.
+
+## Fitur Utama
+
+### Mahasiswa / Pencari Kos
+
+- Menjelajahi kos pada peta interaktif dan mencari berdasarkan nama, kategori, harga, keamanan, ketersediaan kamar, serta jarak ke kampus.
+- Melihat detail kos, fasilitas, rute akses, perkiraan waktu tempuh, dan fasilitas kampus terdekat.
+- Menyimpan kos ke favorit dan membandingkan hingga tiga pilihan.
+- Mengajukan survey atau booking kamar, melihat balasan Admin, dan mengirim laporan keamanan.
+
+### Pemilik Kos / Owner
+
+- Mengelola daftar kos milik sendiri dan melihat status verifikasinya.
+- Menambahkan atau mengubah informasi kos, titik lokasi, dan rute akses.
+- Memperbarui jumlah kamar yang tersedia.
+
+### Admin
+
+- Melihat ringkasan statistik kos, kamar tersedia, dan pengajuan survey.
+- Memverifikasi atau menolak pendaftaran kos.
+- Mengelola zona keamanan dan landmark kampus.
+- Memproses pengajuan survey serta mengirim balasan kepada mahasiswa.
+
+## Teknologi
+
+- **Frontend:** React, Vite, Tailwind CSS, Axios, Lucide React, Leaflet.js, React-Leaflet.
+- **Backend:** Node.js, Express.js, MySQL2, CORS, Dotenv, Bcryptjs, dan JSON Web Token (JWT).
+- **Database:** MySQL 8 dengan dukungan data spasial. Laragon dan phpMyAdmin dapat digunakan untuk menjalankan MySQL dan mengimpor seed database.
+
+## Struktur Folder
+
+```text
+.
+├── backend/
+│   ├── database_full.sql
+│   ├── .env.example
+│   ├── package.json
+│   └── src/
+├── frontend/
+│   ├── .env.example
+│   ├── package.json
+│   └── src/
+└── README.md
+```
+
+`backend/database_full.sql` berisi skema dan data awal untuk database `pemetaan_kos_ubb_new`.
+
+## Instalasi dan Menjalankan Secara Lokal
+
+### Persiapan database
+
+1. Jalankan MySQL melalui Laragon, lalu buka phpMyAdmin.
+2. Pilih menu **Import**, pilih `backend/database_full.sql`, kemudian jalankan proses impor.
+3. Skrip akan membuat database `pemetaan_kos_ubb_new` dan tabel-tabel aplikasi. **Perhatian:** skrip menghapus dan membuat ulang tabel aplikasi yang ada, sehingga data lama pada tabel tersebut akan hilang. Cadangkan data terlebih dahulu jika diperlukan.
+
+### Konfigurasi backend
+
+1. Salin `backend/.env.example` menjadi `backend/.env`.
+2. Sesuaikan nilai konfigurasi dengan MySQL lokal. Contoh konfigurasi standar Laragon:
+
+   ```dotenv
+   PORT=5000
+   CLIENT_ORIGIN=http://localhost:5173
+   DB_HOST=127.0.0.1
+   DB_PORT=3306
+   DB_USER=root
+   DB_PASSWORD=
+   DB_NAME=pemetaan_kos_ubb_new
+   JWT_SECRET=ganti-dengan-secret-acak-yang-panjang
+   JWT_EXPIRES_IN=1d
+   ```
+
+   Isi `DB_PASSWORD` jika akun MySQL Anda menggunakan kata sandi. Gunakan `JWT_SECRET` yang kuat untuk lingkungan selain pengembangan lokal.
+3. Buka terminal pertama di folder `backend`, lalu instal dependensi dan jalankan server:
+
+   ```bash
+   cd backend
+   npm install
+   npm start
+   ```
+
+   API berjalan pada `http://localhost:5000`.
+
+### Konfigurasi frontend
+
+1. Salin `frontend/.env.example` menjadi `frontend/.env` jika URL API atau email bantuan Admin perlu diubah. Nilai lokal bawaan:
+
+   ```dotenv
+   VITE_API_URL=http://localhost:5000/api
+   VITE_ADMIN_SUPPORT_EMAIL=admin@ubb.test
+   ```
+2. Buka terminal kedua pada folder proyek, lalu instal dependensi dan jalankan Vite:
+
+   ```bash
+   cd frontend
+   npm install
+   npm run dev
+   ```
+
+3. Buka alamat yang ditampilkan Vite, biasanya `http://localhost:5173`.
+
+Pastikan MySQL dan server backend tetap berjalan saat menggunakan frontend. Terminal backend dan frontend dijalankan secara terpisah.
+
+## Akun Demo
+
+Semua akun demo di bawah menggunakan kata sandi **`password`**, sesuai data pada `backend/database_full.sql`.
+
+| Peran | Email | Kata sandi |
+|---|---|---|
+| Admin | `admin@ubb.test` | `password` |
+| Owner | `owner@ubb.test` | `password` |
+| Student / Mahasiswa | `student@ubb.test` | `password` |
+
+Seed juga menyediakan beberapa akun Owner tambahan: `ratna.owner@ubb.test`, `hendra.owner@ubb.test`, `sumiati.owner@ubb.test`, dan `rusli.owner@ubb.test`. Kata sandinya sama. Akun demo ditujukan untuk pengujian lokal; jangan gunakan konfigurasi atau kredensial demo untuk deployment publik.

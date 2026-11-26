@@ -1,0 +1,767 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowDownRight, ArrowLeft, ArrowRight, BedDouble, Bell, Building2, Check, ChevronDown, ChevronUp, Clock3,
+  GitCompareArrows, Heart, LocateFixed, LogIn, LogOut, Mail, MapPin, MessageCircle,
+  Maximize2, Minus, Plus, Search, Shield, ShieldCheck, SlidersHorizontal, Star, Trash2, X, Minimize2
+} from 'lucide-react';
+import api, { messageFromError } from './api.js';
+import MapView from './MapView.jsx';
+
+const money = (value) => `Rp ${Number(value || 0).toLocaleString('id-ID')}`;
+const categoryLabel = { PUTRA: 'Putra', PUTRI: 'Putri', CAMPUR: 'Campur' };
+const securityLabel = { TINGGI: 'Aman', SEDANG: 'Cukup aman', RENDAH: 'Perlu perhatian' };
+const defaultFilters = { search: '', category: '', min_price: '', max_price: '', security_level: '', available_only: false, max_distance_km: 8 };
+const onlyDigits = (value) => String(value ?? '').replace(/\D/g, '');
+const formatRupiahInput = (value) => {
+  const digits = onlyDigits(value);
+  return digits ? Number(digits).toLocaleString('id-ID') : '';
+};
+const readFavorites = (userId) => {
+  try {
+    const stored = JSON.parse(localStorage.getItem(`webgis-favorites-${userId || 'guest'}`) || '[]');
+    return Array.isArray(stored) ? stored.map(Number).filter(Number.isInteger) : [];
+  } catch { return []; }
+};
+
+function App() {
+  const [user, setUser] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('webgis-user')); } catch { return null; }
+  });
+  const [page, setPage] = useState(() => user?.role === 'OWNER' ? 'owner' : user?.role === 'ADMIN' ? 'admin' : user?.role === 'STUDENT' ? 'map' : 'auth');
+  const [houses, setHouses] = useState([]);
+  const [zones, setZones] = useState([]);
+  const [landmarks, setLandmarks] = useState([]);
+  const [filters, setFilters] = useState(defaultFilters);
+  const [selectedId, setSelectedId] = useState(null);
+  const [detail, setDetail] = useState(null);
+  const [authMode, setAuthMode] = useState('login');
+  const [notice, setNotice] = useState('');
+  const [panelOpen, setPanelOpen] = useState(() => window.innerWidth >= 768);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [panelWide, setPanelWide] = useState(false);
+  const [detailMinimized, setDetailMinimized] = useState(false);
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [favoriteIds, setFavoriteIds] = useState(() => readFavorites(user?.user_id));
+  const [compareIds, setCompareIds] = useState([]);
+  const [showCompare, setShowCompare] = useState(false);
+  const [bookingHouse, setBookingHouse] = useState(null);
+  const [myBookings, setMyBookings] = useState([]);
+  const [myBookingsLoading, setMyBookingsLoading] = useState(false);
+  const [unreadBookingCount, setUnreadBookingCount] = useState(0);
+  const [showMyBookings, setShowMyBookings] = useState(false);
+
+  const flash = useCallback((message) => {
+    setNotice(message);
+    window.setTimeout(() => setNotice(''), 3500);
+  }, []);
+
+  const loadMapData = useCallback(async () => {
+    try {
+      const [houseRes, zoneRes, landmarkRes] = await Promise.all([api.get('/houses'), api.get('/zones'), api.get('/landmarks')]);
+      setHouses(houseRes.data);
+      setZones(zoneRes.data);
+      setLandmarks(landmarkRes.data);
+    } catch (error) { flash(messageFromError(error)); }
+  }, [flash]);
+
+  const loadMyBookings = useCallback(async (markRead = false) => {
+    if (markRead) setMyBookingsLoading(true);
+    try {
+      if (markRead) await api.patch('/bookings/my/mark-read');
+      const { data } = await api.get('/bookings/my');
+      setMyBookings(data);
+      setUnreadBookingCount(data.filter((booking) => (
+        !Number(booking.is_read_by_user)
+        && (booking.status !== 'MENUNGGU_ADMIN' || Boolean(booking.admin_reply))
+      )).length);
+    } catch (error) { flash(messageFromError(error)); }
+    finally { if (markRead) setMyBookingsLoading(false); }
+  }, [flash]);
+
+  useEffect(() => { loadMapData(); }, [loadMapData]);
+  useEffect(() => { setFavoriteIds(readFavorites(user?.user_id)); }, [user?.user_id]);
+  useEffect(() => {
+    if (user?.role !== 'STUDENT') {
+      setMyBookings([]);
+      setUnreadBookingCount(0);
+      return undefined;
+    }
+    loadMyBookings();
+    const interval = window.setInterval(() => loadMyBookings(), 30000);
+    return () => window.clearInterval(interval);
+  }, [user, loadMyBookings]);
+  useEffect(() => {
+    if (page !== 'map') return;
+    const timer = window.setTimeout(async () => {
+      const params = Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== '' && value !== false && value !== null));
+      for (const key of ['min_price', 'max_price']) {
+        if (params[key] !== undefined) params[key] = onlyDigits(params[key]);
+      }
+      try {
+        const { data } = await api.get('/houses', { params });
+        setHouses(data);
+      } catch (error) { flash(messageFromError(error)); }
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [filters, favoritesOnly, page, flash]);
+  useEffect(() => {
+    if (!selectedId) { setDetail(null); return; }
+    setDetailMinimized(false);
+    api.get(`/houses/${selectedId}`).then(({ data }) => setDetail(data)).catch((error) => flash(messageFromError(error)));
+  }, [selectedId, flash]);
+  useEffect(() => {
+    if (!selectedId) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setSelectedId(null);
+        setDetailMinimized(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedId]);
+
+  const onLogin = (result) => {
+    localStorage.setItem('webgis-token', result.token);
+    localStorage.setItem('webgis-user', JSON.stringify(result.user));
+    setUser(result.user);
+    setPage(result.user.role === 'OWNER' ? 'owner' : result.user.role === 'ADMIN' ? 'admin' : 'map');
+    flash(`Selamat datang, ${result.user.full_name}.`);
+  };
+  const logout = () => {
+    localStorage.removeItem('webgis-token');
+    localStorage.removeItem('webgis-user');
+    setUser(null);
+    setPage('auth');
+    setSelectedId(null);
+    setShowMyBookings(false);
+    setFavoritesOnly(false);
+    flash('Anda telah keluar.');
+  };
+  const goToDashboard = () => setPage(user?.role === 'ADMIN' ? 'admin' : user?.role === 'OWNER' ? 'owner' : 'map');
+  const toggleFavorite = (house) => {
+    if (user?.role !== 'STUDENT') return flash('Masuk sebagai mahasiswa untuk menyimpan kos ke favorit.');
+    setFavoriteIds((current) => {
+      const next = current.includes(house.house_id)
+        ? current.filter((id) => id !== house.house_id)
+        : [...current, house.house_id];
+      localStorage.setItem(`webgis-favorites-${user.user_id}`, JSON.stringify(next));
+      return next;
+    });
+  };
+  const visibleHouses = useMemo(
+    () => favoritesOnly ? houses.filter((house) => favoriteIds.includes(house.house_id)) : houses,
+    [houses, favoritesOnly, favoriteIds]
+  );
+  const compareHouses = useMemo(() => compareIds.map((id) => houses.find((house) => house.house_id === id)).filter(Boolean), [compareIds, houses]);
+  const toggleCompare = (house) => setCompareIds((current) => current.includes(house.house_id)
+    ? current.filter((id) => id !== house.house_id)
+    : current.length >= 3 ? (flash('Anda dapat membandingkan maksimal 3 kos.'), current) : [...current, house.house_id]);
+
+  if (page === 'auth') return <><AuthPage mode={authMode} setMode={setAuthMode} onLogin={onLogin} onGuest={() => setPage('map')} flash={flash} /><Toast message={notice} /></>;
+  if (page === 'owner' && user?.role === 'OWNER') {
+    return <><OwnerDashboard user={user} onBack={() => setPage('map')} onLogout={logout} flash={flash} /><Toast message={notice} /></>;
+  }
+  if (page === 'admin' && user?.role === 'ADMIN') {
+    return <><AdminDashboard user={user} zones={zones} landmarks={landmarks} onBack={() => setPage('map')} onLogout={logout} flash={flash} reloadMap={loadMapData} /><Toast message={notice} /></>;
+  }
+
+  const selectedRoute = detail?.routes?.[0]?.path;
+  return (
+    <div className="relative h-[100dvh] min-h-[620px] overflow-hidden bg-canvas">
+      <header className="absolute inset-x-3 top-3 z-[800] flex h-[62px] items-center justify-between rounded-2xl border border-white/70 bg-white/80 px-3 shadow-card backdrop-blur-xl sm:inset-x-5 sm:px-5 md:inset-x-6">
+        <button className="flex items-center gap-3 text-left" onClick={() => { setPage('map'); setSelectedId(null); }}>
+          <span className="grid h-10 w-10 place-items-center rounded-2xl bg-forest text-white"><MapPin size={21} /></span>
+          <span><span className="block text-[17px] font-extrabold tracking-tight text-ink">PetaKos <span className="text-forest">UBB</span></span><span className="hidden text-[10px] font-semibold uppercase tracking-[.16em] text-slate-400 sm:block">WebGIS · Balunijuk</span></span>
+        </button>
+        <div className="hidden items-center gap-2 text-xs font-medium text-slate-500 lg:flex"><span className="h-2 w-2 rounded-full bg-emerald-500" /> Universitas Bangka Belitung · Balunijuk</div>
+        <div className="flex items-center gap-2">
+          {user ? (
+            <>
+              {user.role !== 'STUDENT' && <button className="hidden rounded-xl bg-mint px-3 py-2 text-xs font-bold text-forest sm:block" onClick={goToDashboard}>Dashboard</button>}
+              {user.role === 'STUDENT' && <button onClick={() => { setShowMyBookings(true); loadMyBookings(true); }} className="relative flex items-center gap-1.5 rounded-xl border border-slate-200 px-2.5 py-2 text-[10px] font-bold text-forest transition-all duration-300 hover:bg-mint sm:px-3 sm:text-xs"><Bell size={15} /><span className="hidden sm:inline">Notifikasi &amp; Ajuan Saya</span><span className="sm:hidden">Ajuan Saya</span>{unreadBookingCount > 0 && <span className="absolute -right-1.5 -top-1.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-rose-600 px-1 text-[9px] font-extrabold text-white">{unreadBookingCount}</span>}</button>}
+              <span className="hidden max-w-32 truncate text-xs font-semibold text-slate-600 sm:block">{user.full_name}</span>
+              <button title="Keluar" onClick={logout} className="rounded-xl border border-slate-200 p-2 text-slate-500 hover:bg-slate-50"><LogOut size={17} /></button>
+            </>
+          ) : <button onClick={() => { setAuthMode('login'); setPage('auth'); }} className="flex items-center gap-2 rounded-xl bg-forest px-4 py-2.5 text-xs font-bold text-white hover:bg-ink"><LogIn size={15} /> Masuk</button>}
+        </div>
+      </header>
+      <main className="absolute inset-0">
+        <MapView houses={visibleHouses} zones={zones} landmarks={landmarks} selected={houses.find((house) => house.house_id === selectedId)?.location || detail?.location} selectedId={selectedId} route={selectedRoute} detailOpen={Boolean(detail && !detailMinimized)} onSelectHouse={(id) => { setSelectedId(id); setDetailMinimized(false); }} />
+        <aside className={`house-list-scroll ${panelOpen ? 'translate-x-0 opacity-100' : '-translate-x-[110%] opacity-0 pointer-events-none'} absolute bottom-3 left-3 top-[132px] z-[700] flex ${panelWide ? 'w-[min(700px,calc(100%-24px))]' : 'w-[min(390px,calc(100%-24px))]'} flex-col overflow-x-hidden overflow-y-auto rounded-[26px] border border-white/70 bg-white/85 shadow-[0_22px_70px_rgba(24,51,45,.18)] backdrop-blur-2xl transition-all duration-300 md:bottom-4 md:left-5`}>
+          <div className="shrink-0 border-b border-slate-100/80 px-5 pb-4 pt-5">
+            <div className="flex items-center justify-between">
+              <div><p className="mb-1 text-[10px] font-extrabold uppercase tracking-[.18em] text-forest">Temukan hunian</p><h1 className="text-xl font-extrabold tracking-tight text-ink">Kos dekat kampus</h1></div>
+              <button type="button" onClick={() => setPanelWide((wide) => !wide)} aria-pressed={panelWide} className="rounded-lg border border-slate-200 px-2.5 py-2 text-[10px] font-bold text-slate-600 transition-all duration-300 hover:border-forest hover:text-forest" title={panelWide ? 'Gunakan mode ringkas' : 'Gunakan mode lebar dua kolom'}>{panelWide ? 'Mode Ringkas' : 'Mode Lebar 2 Kolom'}</button>
+            </div>
+            <p className="mt-1 text-xs text-slate-500">Jelajahi lokasi, keamanan, dan akses di Balunijuk.</p>
+            <button type="button" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)} className="mt-3 flex w-full items-center justify-between rounded-xl border border-slate-200 bg-white/80 px-3 py-2 text-[10px] font-bold text-forest transition-all duration-300 hover:border-forest hover:bg-mint">
+              <span>{filtersOpen ? 'Sembunyikan Filter' : 'Tampilkan Filter'}</span>{filtersOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            </button>
+            {filtersOpen && <>
+            <label className="mt-4 flex h-11 items-center gap-2.5 rounded-xl border border-slate-200 bg-[#fbfcfb] px-3.5 focus-within:border-forest">
+              <Search size={16} className="text-slate-400" />
+              <input value={filters.search} onChange={(e) => setFilters({ ...filters, search: e.target.value })} placeholder="Cari nama atau alamat kos" className="w-full bg-transparent text-xs outline-none placeholder:text-slate-400" />
+              <SlidersHorizontal size={16} className="text-slate-400 md:hidden" />
+            </label>
+            <div className="mt-3 flex gap-2">
+              <select aria-label="Kategori kos" value={filters.category} onChange={(e) => setFilters({ ...filters, category: e.target.value })} className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-600 outline-none focus:border-forest">
+                <option value="">Semua kategori</option><option value="PUTRA">Putra</option><option value="PUTRI">Putri</option><option value="CAMPUR">Campur</option>
+              </select>
+              <select aria-label="Tingkat keamanan" value={filters.security_level} onChange={(e) => setFilters({ ...filters, security_level: e.target.value })} className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-600 outline-none focus:border-forest">
+                <option value="">Semua zona</option><option value="TINGGI">Keamanan tinggi</option><option value="SEDANG">Keamanan sedang</option><option value="RENDAH">Keamanan rendah</option>
+              </select>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <input type="text" inputMode="numeric" aria-label="Harga minimum dalam Rupiah" placeholder="Min. harga / bulan" value={filters.min_price} onChange={(e) => setFilters((current) => ({ ...current, min_price: formatRupiahInput(e.target.value) }))} className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-xs outline-none focus:border-forest" />
+              <input type="text" inputMode="numeric" aria-label="Harga maksimum dalam Rupiah" placeholder="Maks. harga / bulan" value={filters.max_price} onChange={(e) => setFilters((current) => ({ ...current, max_price: formatRupiahInput(e.target.value) }))} className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-xs outline-none focus:border-forest" />
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {[
+                { label: 'Semua', min: '', max: '' },
+                { label: '≤ Rp 500 rb', min: '', max: '500000' },
+                { label: 'Rp 500 – 750 rb', min: '500000', max: '750000' },
+                { label: '≤ Rp 1 Jt', min: '', max: '1000000' }
+              ].map((budget) => {
+                const active = onlyDigits(filters.min_price) === budget.min && onlyDigits(filters.max_price) === budget.max;
+                return <button key={budget.label} type="button" aria-pressed={active} onClick={() => setFilters((current) => ({ ...current, min_price: formatRupiahInput(budget.min), max_price: formatRupiahInput(budget.max) }))} className={`rounded-full border px-2.5 py-1.5 text-[9px] font-bold transition-all duration-300 ${active ? 'border-forest bg-forest text-white' : 'border-slate-200 bg-white text-slate-500 hover:border-forest hover:text-forest'}`}>{budget.label}</button>;
+              })}
+            </div>
+            {user?.role === 'STUDENT' && <button type="button" aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly((current) => !current)} className={`mt-2 flex w-full items-center justify-between rounded-xl border px-3 py-2 text-[10px] font-bold transition-all duration-300 ${favoritesOnly ? 'border-rose-200 bg-rose-50 text-rose-600' : 'border-slate-200 bg-white text-slate-600 hover:border-rose-200 hover:text-rose-600'}`}><span className="flex items-center gap-1.5"><Heart size={13} fill={favoritesOnly ? 'currentColor' : 'none'} /> Kos Favorit Saya</span><span>{favoriteIds.length}</span></button>}
+            <div className="mt-3 flex items-center justify-between text-xs text-slate-600">
+              <label className="flex cursor-pointer items-center gap-2"><input type="checkbox" checked={filters.available_only} onChange={(e) => setFilters({ ...filters, available_only: e.target.checked })} className="accent-forest" />Kamar tersedia saja</label>
+              <span className="flex items-center gap-1 text-slate-400"><LocateFixed size={13} /> {filters.max_distance_km} km</span>
+            </div>
+            <input aria-label="Radius jarak kampus" type="range" min="1" max="15" value={filters.max_distance_km} onChange={(e) => setFilters({ ...filters, max_distance_km: Number(e.target.value) })} className="mt-2 h-1.5 w-full cursor-pointer accent-forest" />
+            </>}
+          </div>
+          <div className="flex shrink-0 items-center justify-between px-5 py-3">
+            <span className="text-[11px] font-bold text-slate-500">{visibleHouses.length} kos ditemukan</span>
+            <button onClick={() => setFilters(defaultFilters)} className="text-[11px] font-semibold text-forest hover:underline">Atur ulang filter</button>
+          </div>
+          <div className={`shrink-0 px-4 pb-5 ${panelWide ? 'grid auto-rows-max grid-cols-1 content-start gap-3 md:grid-cols-2' : 'space-y-3'}`}>
+            {visibleHouses.length ? visibleHouses.map((house) => <HouseCard key={house.house_id} house={house} selected={selectedId === house.house_id} compareSelected={compareIds.includes(house.house_id)} isFavorite={favoriteIds.includes(house.house_id)} onFavorite={() => toggleFavorite(house)} onCompare={() => toggleCompare(house)} onClick={() => { setSelectedId(house.house_id); setDetailMinimized(false); if (window.innerWidth < 768) setPanelOpen(false); }} />) :
+              <div className="rounded-2xl border border-dashed border-slate-200 px-5 py-12 text-center"><Search size={25} className="mx-auto text-slate-300" /><p className="mt-3 text-sm font-bold text-slate-600">{favoritesOnly ? 'Belum ada kos favorit' : 'Belum ada kos yang cocok'}</p><p className="mt-1 text-xs text-slate-400">{favoritesOnly ? 'Simpan kos dengan ikon hati untuk melihatnya di sini.' : 'Coba sesuaikan filter pencarian Anda.'}</p></div>}
+          </div>
+        </aside>
+        <button type="button" aria-label={panelOpen ? 'Sembunyikan Panel' : 'Tampilkan Daftar Kos'} title={panelOpen ? 'Sembunyikan Panel' : 'Tampilkan Daftar Kos'} onClick={() => setPanelOpen((open) => !open)} className="absolute left-4 top-[84px] z-[750] flex items-center gap-2 rounded-xl border border-white/70 bg-white/90 px-3 py-2.5 text-[10px] font-bold text-ink shadow-card backdrop-blur-xl transition-all duration-300 hover:bg-white"><span aria-hidden="true">{panelOpen ? <ArrowLeft size={14} /> : <ArrowRight size={14} />}</span><span className="hidden sm:inline">{panelOpen ? 'Sembunyikan Panel' : 'Tampilkan Daftar Kos'}</span></button>
+        <div className="absolute bottom-5 left-5 z-[600] hidden rounded-2xl border border-white/70 bg-white/80 p-3.5 shadow-card backdrop-blur-xl md:block">
+          <p className="mb-2 text-[9px] font-extrabold uppercase tracking-widest text-slate-400">Kategori kos</p>
+          <Legend color="#3b82f6" label="Putra" /><Legend color="#ec4899" label="Putri" /><Legend color="#8b5cf6" label="Campur" />
+        </div>
+        {compareIds.length > 0 && <div className="absolute bottom-5 left-1/2 z-[700] flex -translate-x-1/2 items-center gap-3 rounded-2xl border border-white/60 bg-ink/90 px-4 py-3 text-white shadow-card backdrop-blur-xl">
+          <GitCompareArrows size={17} /><span className="whitespace-nowrap text-xs font-bold">{compareIds.length} kos dipilih</span>
+          <button onClick={() => setShowCompare(true)} disabled={compareIds.length < 2} className="rounded-xl bg-white px-3 py-2 text-[10px] font-extrabold text-forest transition-all duration-300 hover:bg-mint disabled:opacity-40">Bandingkan</button>
+          <button aria-label="Kosongkan pilihan banding" onClick={() => setCompareIds([])} className="text-white/70 hover:text-white"><X size={15} /></button>
+        </div>}
+        {detail && <HouseDetail house={detail} user={user} minimized={detailMinimized} onToggleMinimize={() => setDetailMinimized((minimized) => !minimized)} isFavorite={favoriteIds.includes(detail.house_id)} onToggleFavorite={() => toggleFavorite(detail)} onClose={() => { setSelectedId(null); setDetailMinimized(false); }} onBook={() => setBookingHouse(detail)} flash={flash} />}
+      </main>
+      {bookingHouse && <BookingModal house={bookingHouse} user={user} onClose={() => setBookingHouse(null)} flash={flash} onCreated={() => loadMyBookings()} />}
+      {showCompare && <CompareModal houses={compareHouses} onClose={() => setShowCompare(false)} />}
+      {showMyBookings && <MyBookingsModal bookings={myBookings} loading={myBookingsLoading} onClose={() => setShowMyBookings(false)} onRefresh={() => loadMyBookings(true)} />}
+      <Toast message={notice} />
+    </div>
+  );
+}
+
+function HouseCard({ house, selected, compareSelected, isFavorite, onFavorite, onCompare, onClick }) {
+  return (
+    <article className={`group flex w-full items-center gap-3 rounded-2xl border bg-white p-2 text-left transition-all duration-300 hover:-translate-y-0.5 hover:shadow-card ${selected ? 'border-forest ring-1 ring-forest' : 'border-white/80'}`}>
+      <button type="button" onClick={onClick} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+        <div className="house-list-thumbnail relative overflow-hidden rounded-xl bg-gradient-to-br from-mint to-[#d6e7dc]">
+          {house.photo_url && <img src={house.photo_url} alt="" className="h-full w-full object-cover" onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-2">
+            <h3 className="truncate text-xs font-extrabold leading-snug text-ink">{house.house_name}</h3>
+            <ArrowRight size={13} className="shrink-0 text-slate-300 transition group-hover:translate-x-1 group-hover:text-forest" />
+          </div>
+          <div className="mt-1.5 flex min-w-0 items-center gap-1.5">
+            <span className={`shrink-0 rounded-full px-2 py-0.5 text-[8px] font-extrabold uppercase tracking-wide text-white ${house.category === 'PUTRA' ? 'bg-blue-500' : house.category === 'PUTRI' ? 'bg-pink-500' : 'bg-purple-500'}`}>{categoryLabel[house.category]}</span>
+            <span className="truncate rounded-full bg-slate-100 px-2 py-0.5 text-[8px] font-bold text-slate-500">{(Number(house.distance_meters) / 1000).toFixed(1)} km ke kampus</span>
+          </div>
+          <div className="mt-1.5 flex min-w-0 items-center justify-between gap-2">
+            <p className="truncate text-[11px] font-extrabold text-forest">{money(house.price_per_month)}<span className="ml-1 text-[8px] font-medium text-slate-400">/ bln</span></p>
+            <p className="shrink-0 text-[9px] font-semibold text-slate-500">{house.available_rooms} kamar</p>
+          </div>
+        </div>
+      </button>
+      <div className="flex shrink-0 flex-col gap-1">
+        <button type="button" onClick={onFavorite} aria-label={`${isFavorite ? 'Hapus dari' : 'Simpan ke'} favorit ${house.house_name}`} title={isFavorite ? 'Hapus dari favorit' : 'Simpan ke favorit'} className={`grid h-7 w-7 place-items-center rounded-lg border transition-all duration-300 ${isFavorite ? 'border-rose-200 bg-rose-50 text-rose-600' : 'border-slate-100 bg-white text-slate-500 hover:bg-rose-50 hover:text-rose-600'}`}><Heart size={13} fill={isFavorite ? 'currentColor' : 'none'} /></button>
+        <button type="button" onClick={onCompare} aria-label={`${compareSelected ? 'Hapus dari' : 'Tambah ke'} perbandingan ${house.house_name}`} title={compareSelected ? 'Hapus dari perbandingan' : 'Bandingkan kos'} className={`grid h-7 w-7 place-items-center rounded-lg border transition-all duration-300 ${compareSelected ? 'border-forest bg-forest text-white' : 'border-slate-100 bg-white text-slate-500 hover:bg-mint hover:text-forest'}`}><GitCompareArrows size={13} /></button>
+      </div>
+    </article>
+  );
+}
+
+function Legend({ color, label }) {
+  return <div className="mt-1.5 flex items-center gap-2 text-[10px] font-semibold text-slate-600"><span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color }} />{label}</div>;
+}
+
+function HouseDetail({ house, user, isFavorite, onToggleFavorite, minimized, onToggleMinimize, onClose, onBook, flash }) {
+  const [rating, setRating] = useState(5);
+  const [lighting, setLighting] = useState(4);
+  const [comment, setComment] = useState('');
+  const [sending, setSending] = useState(false);
+  const route = house.routes?.[0];
+  const [reports, setReports] = useState(house.reports || []);
+  useEffect(() => setReports(house.reports || []), [house.house_id, house.reports]);
+  const submitReport = async (event) => {
+    event.preventDefault();
+    setSending(true);
+    try {
+      await api.post('/reports', { house_id: house.house_id, rating_security: rating, lighting_score: lighting, comment });
+      setComment('');
+      flash('Terima kasih, laporan keamanan Anda berhasil dikirim.');
+      const { data } = await api.get(`/houses/${house.house_id}`);
+      setReports(data.reports);
+    } catch (error) { flash(messageFromError(error)); }
+    finally { setSending(false); }
+  };
+  if (minimized) {
+    return (
+      <section className="house-detail-panel absolute right-3 top-[84px] z-[650] flex w-[min(360px,calc(100%-24px))] items-center gap-3 rounded-2xl border border-white bg-white/95 p-3 shadow-[0_12px_42px_rgba(24,51,45,.2)] backdrop-blur-xl transition-all duration-300 sm:right-5">
+        <div className="min-w-0 flex-1"><p className="text-[9px] font-extrabold uppercase tracking-wider text-forest">Detail dilipat</p><p className="truncate text-xs font-extrabold text-ink">{house.house_name}</p></div>
+        <button type="button" onClick={onToggleMinimize} aria-label="Buka kembali panel detail" title="Buka kembali panel detail" className="rounded-xl bg-mint p-2 text-forest transition-all duration-300 hover:bg-forest hover:text-white"><Maximize2 size={16} /></button>
+        <button type="button" onClick={onClose} aria-label="Tutup detail kos" title="Tutup detail kos" className="rounded-xl bg-rose-50 p-2 text-rose-600 transition-all duration-300 hover:bg-rose-600 hover:text-white"><X size={16} /></button>
+      </section>
+    );
+  }
+  return (
+    <section className="house-detail-panel absolute bottom-3 right-3 top-[150px] z-[600] flex w-[min(430px,calc(100%-24px))] flex-col overflow-hidden rounded-2xl border border-white bg-white shadow-[0_20px_70px_rgba(24,51,45,.24)] transition-all duration-300 sm:bottom-4 sm:right-5">
+      <div className="relative h-44 shrink-0 bg-mint">
+        {house.photo_url && <img src={house.photo_url} alt={house.house_name} className="h-full w-full object-cover" />}
+        <button type="button" onClick={onToggleFavorite} aria-label={isFavorite ? 'Hapus dari favorit' : 'Simpan ke favorit'} title={isFavorite ? 'Hapus dari favorit' : 'Simpan ke favorit'} className={`absolute right-[88px] top-3 rounded-full p-2 transition-all duration-300 ${isFavorite ? 'bg-rose-50 text-rose-600' : 'bg-white/90 text-ink hover:bg-white hover:text-rose-600'}`}><Heart size={16} fill={isFavorite ? 'currentColor' : 'none'} /></button>
+        <button type="button" onClick={onToggleMinimize} aria-label="Lipat panel detail" title="Lipat panel detail" className="absolute right-12 top-3 rounded-full bg-white/90 p-2 text-ink transition-all duration-300 hover:bg-mint hover:text-forest"><Minimize2 size={16} /></button>
+        <button type="button" onClick={onClose} aria-label="Tutup detail kos" title="Tutup detail kos" className="absolute right-3 top-3 rounded-full bg-rose-600 p-2 text-white shadow transition-all duration-300 hover:bg-rose-700"><X size={16} /></button>
+        <span className="absolute bottom-3 left-3 rounded-full bg-white/95 px-3 py-1.5 text-[10px] font-extrabold text-forest">{categoryLabel[house.category]} · {house.security_level || 'Zona belum dipetakan'}</span>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto p-5">
+        <h2 className="text-xl font-extrabold tracking-tight text-ink">{house.house_name}</h2>
+        <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500"><MapPin size={13} />{house.address}</p>
+        <p className="mt-4 text-2xl font-extrabold text-forest">{money(house.price_per_month)} <span className="text-xs font-medium text-slate-400">/ bulan</span></p>
+        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
+          <DetailFact icon={<BedDouble size={15} />} label="Kamar tersedia" value={`${house.available_rooms} / ${house.total_rooms}`} />
+          <DetailFact icon={<LocateFixed size={15} />} label="Jarak kampus" value={`${(Number(house.distance_meters) / 1000).toFixed(2)} km`} />
+          <DetailFact icon={<Clock3 size={15} />} label="Jalan kaki" value={`±${house.walking_minutes} menit`} />
+          <DetailFact icon={<Clock3 size={15} />} label="Motor" value={`±${house.motorcycle_minutes} menit`} />
+          <DetailFact icon={<ShieldCheck size={15} />} label="Penerangan" value={house.lighting_condition || '—'} />
+        </div>
+        {house.facilities && <div className="mt-4"><h3 className="text-xs font-extrabold text-ink">Fasilitas</h3><p className="mt-1.5 text-xs leading-5 text-slate-500">{house.facilities}</p></div>}
+        {route && <div className="mt-4 flex items-center gap-3 rounded-xl bg-mint px-3.5 py-3"><span className="grid h-8 w-8 place-items-center rounded-lg bg-white text-forest"><ArrowDownRight size={17} /></span><div><p className="text-[11px] font-extrabold text-ink">{route.route_name}</p><p className="mt-0.5 flex items-center gap-1 text-[10px] text-slate-500"><Clock3 size={11} /> {Math.round(route.distance_meters)} m · ±{route.estimated_minutes} menit {route.route_type === 'KENDARAAN' ? 'berkendara' : 'berjalan kaki'}</p></div></div>}
+        <div className="mt-4 space-y-2">
+          <button onClick={onBook} className="flex w-full items-center justify-center gap-2 rounded-xl bg-forest py-3 text-xs font-extrabold text-white shadow-sm transition-all duration-300 hover:bg-ink hover:shadow-lg"><MessageCircle size={15} /> Ajukan Survey / Booking Kamar</button>
+          <a href={`mailto:${import.meta.env.VITE_ADMIN_SUPPORT_EMAIL || 'admin@ubb.test'}?subject=${encodeURIComponent(`Bantuan WebGIS - ${house.house_name}`)}&body=${encodeURIComponent(`Halo Admin, saya ingin berkonsultasi tentang ${house.house_name}.`)}`} className="flex w-full items-center justify-center gap-2 rounded-xl border border-forest/15 bg-white py-2.5 text-[11px] font-bold text-forest transition-all duration-300 hover:bg-mint"><Mail size={14} /> Hubungi Pusat Bantuan Admin</a>
+        </div>
+        <div className="mt-5 rounded-2xl border border-slate-100 bg-slate-50/80 p-3.5">
+          <div className="flex items-center justify-between"><h3 className="text-xs font-extrabold text-ink">Fasilitas terdekat</h3><span className="text-[9px] font-bold uppercase tracking-wide text-slate-400">Radius langsung</span></div>
+          <div className="mt-2.5 space-y-2">
+            {(house.nearest_landmarks || []).map((landmark, index) => <div key={landmark.landmark_id} className="flex items-center justify-between gap-3 text-[10px]">
+              <span className="flex min-w-0 items-center gap-2 font-semibold text-slate-600"><span className="grid h-5 w-5 shrink-0 place-items-center rounded-md bg-white text-[10px] text-forest">{index + 1}</span><span className="truncate">{landmark.landmark_name}</span></span>
+              <span className="shrink-0 font-extrabold text-forest">{Math.round(landmark.distance_meters)} m</span>
+            </div>)}
+            {!house.nearest_landmarks?.length && <p className="text-[10px] text-slate-400">Belum ada data fasilitas terdekat.</p>}
+          </div>
+        </div>
+        <div className="mt-6 border-t border-slate-100 pt-4">
+          <div className="flex items-center justify-between"><h3 className="text-sm font-extrabold text-ink">Ulasan keamanan</h3><span className="rounded-full bg-mint px-2 py-1 text-[9px] font-bold text-forest">{reports.length} laporan</span></div>
+          {reports.length ? <div className="mt-3 space-y-2">{reports.map((report) => <div key={report.report_id} className="rounded-xl bg-slate-50 p-3"><div className="flex items-center justify-between text-[10px]"><b className="text-ink">{report.full_name}</b><span className="flex items-center gap-1 text-amber-500"><Star size={11} fill="currentColor" />{report.rating_security}/5</span></div><p className="mt-1 text-[10px] text-slate-500">{report.comment || 'Tanpa komentar'}</p><p className="mt-1 text-[9px] text-slate-400">Penerangan {report.lighting_score}/5 · {new Date(report.report_date).toLocaleDateString('id-ID')}</p></div>)}</div> : <p className="mt-2 text-xs text-slate-400">Belum ada ulasan. Jadilah yang pertama berbagi kondisi keamanan.</p>}
+        </div>
+        {user ? <form onSubmit={submitReport} className="mt-4 space-y-2.5 rounded-xl border border-slate-100 p-3.5">
+          <p className="text-[11px] font-extrabold text-ink">Bagikan kondisi lingkungan</p>
+          <div className="grid grid-cols-2 gap-2"><label className="text-[10px] text-slate-500">Keamanan <select value={rating} onChange={(e) => setRating(Number(e.target.value))} className="mt-1 w-full rounded-lg border p-2 text-xs">{[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} / 5</option>)}</select></label><label className="text-[10px] text-slate-500">Penerangan <select value={lighting} onChange={(e) => setLighting(Number(e.target.value))} className="mt-1 w-full rounded-lg border p-2 text-xs">{[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} / 5</option>)}</select></label></div>
+          <textarea value={comment} onChange={(e) => setComment(e.target.value)} rows="2" placeholder="Ceritakan kondisi lingkungan..." className="w-full resize-none rounded-lg border border-slate-200 p-2.5 text-xs outline-none focus:border-forest" />
+          <button disabled={sending} className="w-full rounded-lg bg-forest py-2.5 text-[11px] font-bold text-white disabled:opacity-50">{sending ? 'Mengirim...' : 'Kirim laporan keamanan'}</button>
+        </form> : <button onClick={() => flash('Silakan masuk untuk menambahkan ulasan.')} className="mt-4 w-full rounded-xl border border-forest py-3 text-xs font-bold text-forest">Masuk untuk memberi ulasan</button>}
+      </div>
+    </section>
+  );
+}
+
+function BookingModal({ house, user, onClose, flash, onCreated }) {
+  const [surveyDate, setSurveyDate] = useState('');
+  const [notes, setNotes] = useState('');
+  const [busy, setBusy] = useState(false);
+  const minimumDate = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const submit = async (event) => {
+    event.preventDefault();
+    if (!user || user.role !== 'STUDENT') {
+      onClose();
+      flash(user ? 'Pengajuan survey hanya tersedia untuk akun mahasiswa.' : 'Masuk sebagai mahasiswa untuk mengajukan survey.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const { data } = await api.post('/bookings', { house_id: house.house_id, survey_date: surveyDate, notes });
+      flash(data.message);
+      onCreated();
+      onClose();
+    } catch (error) { flash(messageFromError(error)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="modal-backdrop fixed inset-0 z-[1200] flex items-center justify-center p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section role="dialog" aria-modal="true" aria-labelledby="booking-title" className="w-full max-w-md overflow-hidden rounded-[26px] border border-white/60 bg-white shadow-2xl">
+        <div className="flex items-start justify-between bg-mint/80 p-5"><div><p className="text-[9px] font-extrabold uppercase tracking-[.15em] text-forest">Booking terpusat</p><h2 id="booking-title" className="mt-1 text-lg font-extrabold text-ink">Ajukan jadwal survey</h2><p className="mt-1 text-xs text-slate-500">{house.house_name}</p></div><button onClick={onClose} className="rounded-full bg-white p-2 text-slate-500 hover:text-ink"><X size={16} /></button></div>
+        <form onSubmit={submit} className="space-y-4 p-5">
+          <label className="block text-[11px] font-bold text-slate-600">Tanggal survey<input required type="date" min={minimumDate} value={surveyDate} onChange={(event) => setSurveyDate(event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-3 text-xs outline-none transition focus:border-forest focus:ring-2 focus:ring-forest/10" /></label>
+          <label className="block text-[11px] font-bold text-slate-600">Catatan untuk Admin<textarea rows="3" maxLength="1000" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Jam yang diinginkan atau pertanyaan Anda..." className="mt-1.5 w-full resize-none rounded-xl border border-slate-200 px-3.5 py-3 text-xs font-normal outline-none transition focus:border-forest focus:ring-2 focus:ring-forest/10" /></label>
+          <p className="rounded-xl bg-slate-50 p-3 text-[10px] leading-5 text-slate-500">Permintaan akan masuk ke Admin untuk dijadwalkan. Status pengajuan dapat dilihat setelah Admin memprosesnya.</p>
+          <div className="flex gap-2"><button type="button" onClick={onClose} className="flex-1 rounded-xl border border-slate-200 py-3 text-xs font-bold text-slate-600">Batal</button><button disabled={busy || !surveyDate} className="flex-1 rounded-xl bg-forest py-3 text-xs font-extrabold text-white transition-all duration-300 hover:bg-ink disabled:opacity-50">{busy ? 'Mengirim...' : 'Kirim pengajuan'}</button></div>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function CompareModal({ houses, onClose }) {
+  const fields = [
+    ['Harga per bulan', (house) => money(house.price_per_month)],
+    ['Kategori', (house) => categoryLabel[house.category]],
+    ['Zona keamanan', (house) => house.zone_name || 'Belum dipetakan'],
+    ['Tingkat keamanan', (house) => securityLabel[house.security_level] || 'Belum dipetakan'],
+    ['Jarak ke kampus', (house) => `${(Number(house.distance_meters) / 1000).toFixed(2)} km`],
+    ['Kamar tersedia', (house) => `${house.available_rooms} dari ${house.total_rooms}`],
+    ['Fasilitas', (house) => house.facilities || '—']
+  ];
+  return (
+    <div className="modal-backdrop fixed inset-0 z-[1200] flex items-center justify-center p-3 sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section role="dialog" aria-modal="true" aria-labelledby="compare-title" className="max-h-[90vh] w-full max-w-5xl overflow-hidden rounded-[26px] border border-white/60 bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 sm:px-7"><div><p className="text-[9px] font-extrabold uppercase tracking-[.15em] text-forest">Bandingkan properti</p><h2 id="compare-title" className="mt-1 text-lg font-extrabold text-ink">Pilih kos yang paling cocok</h2></div><button onClick={onClose} aria-label="Tutup perbandingan" className="rounded-full bg-slate-100 p-2 text-slate-500 hover:bg-mint hover:text-forest"><X size={17} /></button></div>
+        <div className="overflow-auto p-4 sm:p-6">
+          <div className="grid min-w-[620px] gap-3" style={{ gridTemplateColumns: `140px repeat(${houses.length}, minmax(160px, 1fr))` }}>
+            <div />
+            {houses.map((house) => <div key={house.house_id} className="overflow-hidden rounded-2xl border border-slate-100 bg-slate-50"><img src={house.photo_url} alt="" className="h-28 w-full object-cover" /><div className="p-3"><p className="text-xs font-extrabold leading-snug text-ink">{house.house_name}</p><p className="mt-1 text-[9px] text-slate-400">{house.address}</p></div></div>)}
+            {fields.flatMap(([label, getter]) => [
+              <div key={`${label}-label`} className="flex items-center py-3 text-[10px] font-extrabold text-slate-500">{label}</div>,
+              ...houses.map((house) => <div key={`${label}-${house.house_id}`} className="flex items-center border-b border-slate-100 py-3 text-[11px] font-semibold leading-5 text-ink">{getter(house)}</div>)
+            ])}
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function DetailFact({ icon, label, value }) {
+  return <div className="rounded-xl bg-slate-50 p-2.5"><div className="flex items-center gap-1.5 text-forest">{icon}<span className="text-[9px] font-semibold text-slate-400">{label}</span></div><p className="mt-1.5 text-[10px] font-extrabold text-ink">{value}</p></div>;
+}
+
+function AuthPage({ mode, setMode, onLogin, onGuest, flash }) {
+  const [form, setForm] = useState({ full_name: '', email: '', password: '', phone_number: '', role: 'STUDENT' });
+  const [busy, setBusy] = useState(false);
+  const demo = {
+    ADMIN: { email: 'admin@ubb.test', password: 'password' },
+    OWNER: { email: 'owner@ubb.test', password: 'password' },
+    STUDENT: { email: 'student@ubb.test', password: 'password' }
+  };
+  const submit = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const { data } = await api.post(`/auth/${mode}`, mode === 'login' ? { email: form.email, password: form.password } : form);
+      onLogin(data);
+    } catch (error) { flash(messageFromError(error)); }
+    finally { setBusy(false); }
+  };
+  const useDemo = (role) => { setForm({ ...form, ...demo[role] }); };
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-[#edf3ef] p-4">
+      <div className="grid w-full max-w-[920px] overflow-hidden rounded-[26px] bg-white shadow-card md:grid-cols-[.9fr_1.1fr]">
+        <div className="relative hidden min-h-[600px] flex-col justify-between overflow-hidden bg-forest p-9 text-white md:flex">
+          <div className="absolute -right-28 -top-20 h-80 w-80 rounded-full border border-white/10" /><div className="absolute -right-6 top-8 h-56 w-56 rounded-full border border-white/10" />
+          <div className="relative"><div className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-2xl bg-white/15"><MapPin size={20} /></span><b>PetaKos UBB</b></div></div>
+          <div className="relative"><p className="mb-3 text-[10px] font-bold uppercase tracking-[.2em] text-emerald-200">Hidup nyaman dimulai dari sini</p><h1 className="max-w-sm text-4xl font-extrabold leading-tight tracking-tight">Temukan kos yang pas di sekitar kampus.</h1><p className="mt-4 max-w-sm text-sm leading-6 text-white/70">Informasi lokasi, zonasi keamanan, dan akses menuju Universitas Bangka Belitung dalam satu peta.</p></div>
+          <p className="relative text-[10px] text-white/50">Universitas Bangka Belitung · Desa Balunijuk</p>
+        </div>
+        <div className="p-6 sm:p-10">
+          <div className="mb-7 flex items-center gap-2 text-xs font-semibold text-slate-400"><MapPin size={14} /> PetaKos UBB · Balunijuk</div>
+          <p className="text-[10px] font-extrabold uppercase tracking-[.16em] text-forest">{mode === 'login' ? 'Selamat datang kembali' : 'Bergabung bersama kami'}</p>
+          <h2 className="mt-1 text-2xl font-extrabold tracking-tight text-ink">{mode === 'login' ? 'Masuk ke akun Anda' : 'Buat akun baru'}</h2>
+          <form onSubmit={submit} className="mt-6 space-y-3">
+            {mode === 'register' && <>
+              <Field label="Nama lengkap" value={form.full_name} onChange={(v) => setForm({ ...form, full_name: v })} required placeholder="Nama Anda" />
+              <Field label="Nomor WhatsApp" value={form.phone_number} onChange={(v) => setForm({ ...form, phone_number: v })} placeholder="08xxxxxxxxxx" />
+              <label className="block text-[11px] font-bold text-slate-600">Daftar sebagai<select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-3 text-xs font-normal outline-none focus:border-forest"><option value="STUDENT">Mahasiswa</option><option value="OWNER">Pemilik kos</option></select></label>
+            </>}
+            <Field label="Email" type="email" value={form.email} onChange={(v) => setForm({ ...form, email: v })} required placeholder="nama@email.com" />
+            <Field label="Kata sandi" type="password" value={form.password} onChange={(v) => setForm({ ...form, password: v })} required placeholder={mode === 'register' ? 'Minimal 8 karakter' : 'Kata sandi Anda'} />
+            <button disabled={busy} className="mt-2 w-full rounded-xl bg-forest py-3.5 text-xs font-extrabold text-white hover:bg-ink disabled:opacity-50">{busy ? 'Memproses...' : mode === 'login' ? 'Masuk' : 'Buat akun'}</button>
+          </form>
+          {mode === 'login' && <button type="button" onClick={onGuest} className="mt-2 w-full rounded-xl border border-slate-200 bg-white py-3 text-xs font-bold text-slate-600 transition-all duration-300 hover:border-forest hover:text-forest">Masuk sebagai Tamu (Lihat Peta)</button>}
+          <p className="mt-4 text-center text-xs text-slate-500">{mode === 'login' ? 'Belum memiliki akun?' : 'Sudah memiliki akun?'} <button onClick={() => setMode(mode === 'login' ? 'register' : 'login')} className="font-bold text-forest">{mode === 'login' ? 'Daftar' : 'Masuk'}</button></p>
+          <div className="mt-6 border-t border-slate-100 pt-4">
+            <p className="text-center text-[9px] font-extrabold uppercase tracking-[.14em] text-slate-400">Akun demo · kata sandi: password</p>
+            <div className="mt-2.5 grid grid-cols-3 gap-2">{Object.keys(demo).map((role) => <button key={role} onClick={() => useDemo(role)} className="rounded-xl border border-slate-200 px-2 py-2.5 text-[10px] font-bold text-slate-600 hover:border-forest hover:text-forest">{role === 'ADMIN' ? 'Admin' : role === 'OWNER' ? 'Owner' : 'Student'}</button>)}</div>
+            <p className="mt-2 text-center text-[9px] text-slate-400">Isi otomatis; tekan Masuk untuk melanjutkan.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Field({ label, type = 'text', value, onChange, required, placeholder }) {
+  return <label className="block text-[11px] font-bold text-slate-600">{label}<input type={type} required={required} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-3 text-xs font-normal outline-none transition focus:border-forest focus:ring-2 focus:ring-forest/10" /></label>;
+}
+
+function ShellHeader({ user, title, back, onLogout }) {
+  return <header className="flex h-[68px] shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-7"><div className="flex items-center gap-3"><button onClick={back} className="rounded-xl border border-slate-200 p-2 text-slate-500 hover:text-forest"><ArrowLeft size={17} /></button><div><p className="text-[9px] font-bold uppercase tracking-[.16em] text-forest">PetaKos UBB</p><h1 className="text-sm font-extrabold text-ink">{title}</h1></div></div><div className="flex items-center gap-3"><span className="hidden text-xs font-semibold text-slate-500 sm:block">{user.full_name}</span><button onClick={onLogout} title="Keluar" className="rounded-xl p-2 text-slate-400 hover:bg-slate-100"><LogOut size={17} /></button></div></header>;
+}
+
+function OwnerDashboard({ user, onBack, onLogout, flash }) {
+  const [houses, setHouses] = useState([]);
+  const [zones, setZones] = useState([]);
+  const [landmarks, setLandmarks] = useState([]);
+  const [editing, setEditing] = useState(null);
+  const [availabilityBusy, setAvailabilityBusy] = useState({});
+  const refresh = useCallback(async () => {
+    try {
+      const [houseRes, zoneRes, landmarkRes] = await Promise.all([api.get('/owner/houses'), api.get('/zones'), api.get('/landmarks')]);
+      setHouses(houseRes.data); setZones(zoneRes.data); setLandmarks(landmarkRes.data);
+    } catch (error) { flash(messageFromError(error)); }
+  }, [flash]);
+  useEffect(() => { refresh(); }, [refresh]);
+  const remove = async (id) => {
+    if (!window.confirm('Hapus data kos ini?')) return;
+    try { await api.delete(`/owner/houses/${id}`); flash('Data kos dihapus.'); refresh(); }
+    catch (error) { flash(messageFromError(error)); }
+  };
+  const updateAvailability = async (house, change) => {
+    const availableRooms = Number(house.available_rooms) + change;
+    if (availableRooms < 0 || availableRooms > Number(house.total_rooms)) return;
+    setAvailabilityBusy((current) => ({ ...current, [house.house_id]: true }));
+    try {
+      await api.patch(`/owner/houses/${house.house_id}/availability`, { available_rooms: availableRooms });
+      setHouses((current) => current.map((item) => item.house_id === house.house_id ? { ...item, available_rooms: availableRooms } : item));
+    } catch (error) { flash(messageFromError(error)); }
+    finally { setAvailabilityBusy((current) => ({ ...current, [house.house_id]: false })); }
+  };
+  if (editing) return <><OwnerForm initial={editing === 'new' ? null : editing} zones={zones} landmarks={landmarks} onCancel={() => setEditing(null)} onSaved={() => { setEditing(null); refresh(); flash('Data kos tersimpan.'); }} flash={flash} /></>;
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-canvas">
+      <ShellHeader user={user} title="Dashboard pemilik kos" back={onBack} onLogout={onLogout} />
+      <main className="mx-auto w-full max-w-6xl flex-1 overflow-y-auto px-4 py-6 sm:px-7">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><p className="text-[10px] font-extrabold uppercase tracking-[.16em] text-forest">Kelola properti</p><h2 className="mt-1 text-2xl font-extrabold tracking-tight text-ink">Daftar kos Anda</h2><p className="mt-1 text-xs text-slate-500">Perbarui informasi dan pantau status moderasi kos.</p></div><button onClick={() => setEditing('new')} className="flex items-center justify-center gap-2 rounded-xl bg-forest px-4 py-3 text-xs font-bold text-white hover:bg-ink"><Plus size={16} /> Tambah kos baru</button></div>
+        <div className="mt-6 grid gap-3 sm:grid-cols-3"><StatCard icon={<Building2 size={17} />} label="Total properti" value={houses.length} /><StatCard icon={<Shield size={17} />} label="Menunggu moderasi" value={houses.filter((h) => h.verification_status === 'PENDING').length} /><StatCard icon={<BedDouble size={17} />} label="Kamar tersedia" value={houses.reduce((sum, h) => sum + Number(h.available_rooms || 0), 0)} /></div>
+        <div className="mt-6 space-y-3">{houses.length ? houses.map((house) => <div key={house.house_id} className="flex flex-col gap-4 rounded-2xl border border-slate-100 bg-white p-4 shadow-sm sm:flex-row sm:items-center">
+          <div className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-xl bg-mint text-forest">{house.photo_url ? <img src={house.photo_url} alt="" className="h-full w-full object-cover" /> : <Building2 size={23} />}</div>
+          <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="text-sm font-extrabold text-ink">{house.house_name}</h3><StatusBadge status={house.verification_status} /></div><p className="mt-1 truncate text-xs text-slate-400">{house.address}</p><p className="mt-2 text-xs font-bold text-forest">{money(house.price_per_month)}</p>
+            <div className="mt-2 flex items-center gap-2 text-[10px] font-semibold text-slate-500"><span>Kamar tersedia</span><button type="button" disabled={availabilityBusy[house.house_id] || house.available_rooms <= 0} onClick={() => updateAvailability(house, -1)} aria-label={`Kurangi kamar tersedia ${house.house_name}`} className="grid h-7 w-7 place-items-center rounded-lg border border-slate-200 text-slate-600 hover:border-forest hover:text-forest disabled:cursor-not-allowed disabled:opacity-40"><Minus size={13} /></button><b className="min-w-10 text-center text-ink">{house.available_rooms}/{house.total_rooms}</b><button type="button" disabled={availabilityBusy[house.house_id] || house.available_rooms >= house.total_rooms} onClick={() => updateAvailability(house, 1)} aria-label={`Tambah kamar tersedia ${house.house_name}`} className="grid h-7 w-7 place-items-center rounded-lg border border-slate-200 text-slate-600 hover:border-forest hover:text-forest disabled:cursor-not-allowed disabled:opacity-40"><Plus size={13} /></button></div>
+          </div>
+          <div className="flex gap-2"><button onClick={() => setEditing(house)} className="rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-bold text-slate-600 hover:border-forest hover:text-forest">Edit</button><button onClick={() => remove(house.house_id)} className="rounded-lg border border-rose-100 px-3 py-2 text-[10px] font-bold text-rose-500 hover:bg-rose-50"><Trash2 size={14} /></button></div>
+        </div>) : <div className="rounded-2xl border border-dashed border-slate-200 bg-white py-16 text-center"><Building2 size={26} className="mx-auto text-slate-300" /><p className="mt-3 text-sm font-bold text-slate-600">Belum ada properti kos</p><button onClick={() => setEditing('new')} className="mt-3 text-xs font-bold text-forest">Tambahkan kos pertama Anda</button></div>}</div>
+      </main>
+    </div>
+  );
+}
+
+function OwnerForm({ initial, zones, landmarks, onCancel, onSaved, flash }) {
+  const initialLocation = initial?.location?.coordinates || null;
+  const [form, setForm] = useState({
+    house_name: initial?.house_name || '', address: initial?.address || '', category: initial?.category || 'PUTRA',
+    price_per_month: initial?.price_per_month || '', total_rooms: initial?.total_rooms || '',
+    available_rooms: initial?.available_rooms ?? '', facilities: initial?.facilities || '', photo_url: initial?.photo_url || ''
+  });
+  const [location, setLocation] = useState(initialLocation);
+  const [routeMode, setRouteMode] = useState(false);
+  const [route, setRoute] = useState(initial?.routes?.[0]?.path?.coordinates || []);
+  const [busy, setBusy] = useState(false);
+  const mapClick = (point) => {
+    if (routeMode) setRoute((current) => [...current, point]);
+    else setLocation(point);
+  };
+  const submit = async (event) => {
+    event.preventDefault();
+    if (!location) return flash('Klik peta untuk memilih titik lokasi kos.');
+    setBusy(true);
+    const body = {
+      ...form, price_per_month: Number(form.price_per_month), total_rooms: Number(form.total_rooms),
+      available_rooms: Number(form.available_rooms), location,
+      routes: route.length >= 2 ? [{ route_name: `Rute ${form.house_name || 'kos'} ke kampus`, route_type: 'JALAN_KAKI', path: route }] : []
+    };
+    try {
+      if (initial) await api.put(`/owner/houses/${initial.house_id}`, body);
+      else await api.post('/owner/houses', body);
+      onSaved();
+    } catch (error) { flash(messageFromError(error)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-canvas">
+      <ShellHeader user={{ full_name: 'Kelola kos' }} title={initial ? 'Edit informasi kos' : 'Tambah properti kos'} back={onCancel} onLogout={onCancel} />
+      <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(350px,440px)_1fr]">
+        <form onSubmit={submit} className="min-h-0 space-y-3 overflow-y-auto p-4 sm:p-6">
+          <div><p className="text-[10px] font-extrabold uppercase tracking-[.15em] text-forest">Detail properti</p><h2 className="mt-1 text-lg font-extrabold text-ink">Informasi kos</h2></div>
+          <Field label="Nama kos" value={form.house_name} onChange={(v) => setForm({ ...form, house_name: v })} required placeholder="Contoh: Kos Melati" />
+          <Field label="Alamat" value={form.address} onChange={(v) => setForm({ ...form, address: v })} required placeholder="Alamat lengkap di Balunijuk" />
+          <div className="grid grid-cols-2 gap-3"><label className="text-[11px] font-bold text-slate-600">Kategori<select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-xs font-normal"><option value="PUTRA">Putra</option><option value="PUTRI">Putri</option><option value="CAMPUR">Campur</option></select></label><Field label="Harga / bulan" type="number" value={form.price_per_month} onChange={(v) => setForm({ ...form, price_per_month: v })} required placeholder="600000" /></div>
+          <div className="grid grid-cols-2 gap-3"><Field label="Jumlah kamar" type="number" value={form.total_rooms} onChange={(v) => setForm({ ...form, total_rooms: v })} required placeholder="10" /><Field label="Kamar tersedia" type="number" value={form.available_rooms} onChange={(v) => setForm({ ...form, available_rooms: v })} required placeholder="3" /></div>
+          <Field label="URL foto (opsional)" value={form.photo_url} onChange={(v) => setForm({ ...form, photo_url: v })} placeholder="https://..." />
+          <label className="block text-[11px] font-bold text-slate-600">Fasilitas<textarea rows="2" value={form.facilities} onChange={(e) => setForm({ ...form, facilities: e.target.value })} placeholder="WiFi, parkir, dapur..." className="mt-1.5 w-full resize-none rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-normal outline-none focus:border-forest" /></label>
+          <div className="rounded-xl bg-mint p-3 text-[10px] leading-5 text-forest"><b>Lokasi dipilih di peta.</b> Klik peta untuk titik kos, lalu aktifkan mode rute dan klik titik-titik jalan menuju kampus. Zona keamanan terdeteksi otomatis.</div>
+          <p className="text-[10px] font-semibold text-slate-500">Koordinat: {location ? `${location[1].toFixed(5)}, ${location[0].toFixed(5)}` : 'Belum dipilih'}</p>
+          <p className="text-[10px] font-semibold text-slate-500">Titik rute: {route.length}</p>
+          <div className="flex gap-2 pt-2"><button type="button" onClick={() => { setRouteMode(!routeMode); }} className={`flex-1 rounded-xl border py-3 text-[11px] font-bold ${routeMode ? 'border-amber-400 bg-amber-50 text-amber-700' : 'border-slate-200 bg-white text-slate-600'}`}>{routeMode ? 'Mode rute aktif · klik peta' : 'Gambar rute akses'}</button><button type="button" onClick={() => setRoute([])} className="rounded-xl border border-slate-200 px-3 text-[10px] font-bold text-slate-500">Hapus rute</button></div>
+          <div className="flex gap-2 pb-3 pt-1"><button type="button" onClick={onCancel} className="flex-1 rounded-xl border border-slate-200 bg-white py-3 text-xs font-bold text-slate-600">Batal</button><button disabled={busy} className="flex-1 rounded-xl bg-forest py-3 text-xs font-bold text-white disabled:opacity-50">{busy ? 'Menyimpan...' : 'Simpan & ajukan'}</button></div>
+        </form>
+        <div className="relative min-h-[340px] border-t border-slate-200 lg:border-l lg:border-t-0">
+          <MapView zones={zones} landmarks={landmarks} selected={location ? { coordinates: location } : null} route={route.length > 1 ? { coordinates: route } : null} onMapClick={mapClick} />
+          <div className="absolute bottom-3 left-3 z-[400] rounded-lg bg-white/95 px-3 py-2 text-[10px] font-bold text-ink shadow">Klik untuk {routeMode ? 'menambah titik rute' : 'memilih lokasi kos'}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AdminDashboard({ user, zones, landmarks, onBack, onLogout, flash, reloadMap }) {
+  const [stats, setStats] = useState(null);
+  const [houses, setHouses] = useState([]);
+  const [bookings, setBookings] = useState([]);
+  const [bookingReplies, setBookingReplies] = useState({});
+  const [tab, setTab] = useState('verification');
+  const [drawing, setDrawing] = useState('');
+  const [points, setPoints] = useState([]);
+  const [editingZone, setEditingZone] = useState(null);
+  const [zoneForm, setZoneForm] = useState({ zone_name: '', security_level: 'TINGGI', lighting_condition: 'BAIK', description: '' });
+  const [landmarkForm, setLandmarkForm] = useState({ landmark_name: '', landmark_type: 'POS_KEAMANAN' });
+  const refresh = useCallback(async () => {
+    try {
+      const [statsRes, houseRes, bookingRes] = await Promise.all([api.get('/admin/stats'), api.get('/admin/houses'), api.get('/admin/bookings')]);
+      setStats(statsRes.data); setHouses(houseRes.data); setBookings(bookingRes.data);
+    } catch (error) { flash(messageFromError(error)); }
+  }, [flash]);
+  useEffect(() => { refresh(); }, [refresh]);
+  const verify = async (id, status) => {
+    try { await api.patch(`/admin/houses/${id}/verify`, { verification_status: status }); flash(status === 'APPROVED' ? 'Kos disetujui.' : 'Kos ditolak.'); refresh(); reloadMap(); }
+    catch (error) { flash(messageFromError(error)); }
+  };
+  const processBooking = async (id, status) => {
+    const adminReply = String(bookingReplies[id] || '').trim();
+    if (!adminReply) return flash('Tulis pesan balasan untuk mahasiswa terlebih dahulu.');
+    try {
+      const payload = { admin_reply: adminReply };
+      if (status) payload.status = status;
+      await api.patch(`/admin/bookings/${id}`, payload);
+      setBookingReplies((current) => ({ ...current, [id]: '' }));
+      flash(status === 'DISETUJUI' ? 'Jadwal disetujui dan balasan dikirim.' : status === 'DITOLAK' ? 'Pengajuan ditolak dan alasan dikirim.' : 'Balasan berhasil dikirim kepada mahasiswa.');
+      await refresh();
+    } catch (error) { flash(messageFromError(error)); }
+  };
+  const mapClick = (point) => {
+    if (drawing === 'zone') setPoints((old) => [...old, point]);
+    if (drawing === 'landmark') addLandmark(point);
+  };
+  const addZone = async () => {
+    if (!zoneForm.zone_name || points.length < 3) return flash('Isi nama zona dan pilih minimal tiga titik pada peta.');
+    try {
+      if (editingZone) await api.put(`/admin/zones/${editingZone}`, { ...zoneForm, boundary: points });
+      else await api.post('/admin/zones', { ...zoneForm, boundary: points });
+      setEditingZone(null);
+      setPoints([]); setDrawing(''); setZoneForm({ zone_name: '', security_level: 'TINGGI', lighting_condition: 'BAIK', description: '' });
+      flash(editingZone ? 'Zona keamanan diperbarui.' : 'Zona keamanan berhasil ditambahkan.'); reloadMap();
+    } catch (error) { flash(messageFromError(error)); }
+  };
+  const addLandmark = async (point) => {
+    if (!landmarkForm.landmark_name) return flash('Isi nama fasilitas terlebih dahulu.');
+    try {
+      await api.post('/admin/landmarks', { ...landmarkForm, location: point });
+      setDrawing(''); flash('Landmark ditambahkan.'); reloadMap();
+    } catch (error) { flash(messageFromError(error)); }
+  };
+  const deleteZone = async (id) => {
+    if (!window.confirm('Hapus zona ini?')) return;
+    try { await api.delete(`/admin/zones/${id}`); flash('Zona dihapus.'); reloadMap(); refresh(); }
+    catch (error) { flash(messageFromError(error)); }
+  };
+  const deleteLandmark = async (id) => {
+    try { await api.delete(`/admin/landmarks/${id}`); flash('Landmark dihapus.'); reloadMap(); }
+    catch (error) { flash(messageFromError(error)); }
+  };
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-canvas">
+      <ShellHeader user={user} title="Dashboard administrator" back={onBack} onLogout={onLogout} />
+      <main className="mx-auto w-full max-w-7xl flex-1 overflow-y-auto px-4 py-5 sm:px-7">
+        <div><p className="text-[10px] font-extrabold uppercase tracking-[.16em] text-forest">Pusat pengelolaan</p><h2 className="mt-1 text-2xl font-extrabold tracking-tight text-ink">Ringkasan WebGIS</h2></div>
+        <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-5"><StatCard icon={<Building2 size={17} />} label="Jumlah kos disetujui" value={stats?.approved_houses ?? '—'} /><StatCard icon={<BedDouble size={17} />} label="Kamar tersedia" value={stats?.available_rooms ?? '—'} /><StatCard icon={<Shield size={17} />} label="Zona keamanan" value={zones.length} /><StatCard icon={<MessageCircle size={17} />} label="Laporan keamanan" value={stats?.report_count ?? '—'} /><StatCard icon={<Mail size={17} />} label="Pengajuan survey masuk" value={stats?.pending_bookings ?? '—'} /></div>
+        {stats && <div className="mt-3 grid gap-3 sm:grid-cols-2"><div className="rounded-2xl border border-slate-100 bg-white p-4"><p className="mb-2 text-[10px] font-extrabold uppercase tracking-wide text-slate-400">Sebaran kos per zona</p>{stats.zones.map((zone) => <div key={zone.zone_id} className="flex items-center justify-between border-t border-slate-100 py-2 text-[10px]"><span className="truncate pr-3 text-slate-600">{zone.zone_name} <b className="text-forest">{zone.security_level}</b></span><b className="text-ink">{zone.house_count}</b></div>)}</div><div className="rounded-2xl border border-slate-100 bg-white p-4"><p className="mb-2 text-[10px] font-extrabold uppercase tracking-wide text-slate-400">Rasio kategori kos</p>{['PUTRA', 'PUTRI', 'CAMPUR'].map((category) => { const count = Number(stats.categories.find((entry) => entry.category === category)?.house_count || 0); const total = Number(stats.approved_houses || 0); return <div key={category} className="border-t border-slate-100 py-2"><div className="flex justify-between text-[10px]"><span className="text-slate-600">{categoryLabel[category]}</span><b className="text-ink">{count} <span className="font-normal text-slate-400">{total ? `${Math.round(count / total * 100)}%` : '0%'}</span></b></div><div className="mt-1 h-1.5 rounded-full bg-slate-100"><div className="h-full rounded-full bg-forest" style={{ width: `${total ? count / total * 100 : 0}%` }} /></div></div>; })}</div></div>}
+        <div className="mt-5 flex gap-2 overflow-x-auto border-b border-slate-200"><TabButton selected={tab === 'verification'} onClick={() => setTab('verification')}>Verifikasi kos baru <span className="ml-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] text-amber-700">{houses.filter((h) => h.verification_status === 'PENDING').length}</span></TabButton><TabButton selected={tab === 'bookings'} onClick={() => setTab('bookings')}>Survey / booking <span className="ml-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] text-amber-700">{bookings.filter((booking) => booking.status === 'MENUNGGU_ADMIN').length}</span></TabButton><TabButton selected={tab === 'zones'} onClick={() => setTab('zones')}>Zona keamanan</TabButton><TabButton selected={tab === 'landmarks'} onClick={() => setTab('landmarks')}>Landmark</TabButton></div>
+        {tab === 'verification' && <div className="mt-4 space-y-3">{houses.length ? houses.map((house) => <div key={house.house_id} className="flex flex-col gap-3 rounded-2xl border border-slate-100 bg-white p-4 sm:flex-row sm:items-center"><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="text-sm font-extrabold text-ink">{house.house_name}</h3><StatusBadge status={house.verification_status} /></div><p className="mt-1 text-xs text-slate-500">{house.owner_name} · {house.address}</p><p className="mt-1 text-[10px] text-slate-400">{categoryLabel[house.category]} · {money(house.price_per_month)} · Zona {house.security_level || 'belum terpetakan'}</p></div>{house.verification_status === 'PENDING' && <div className="flex gap-2"><button onClick={() => verify(house.house_id, 'REJECTED')} className="rounded-lg border border-rose-200 px-3 py-2 text-[10px] font-bold text-rose-600 hover:bg-rose-50">Tolak</button><button onClick={() => verify(house.house_id, 'APPROVED')} className="flex items-center gap-1.5 rounded-lg bg-forest px-3 py-2 text-[10px] font-bold text-white"><Check size={13} /> Setujui</button></div>}</div>) : <EmptyState text="Belum ada pengajuan kos." />}</div>}
+        {tab === 'bookings' && <div className="mt-4 space-y-3">{bookings.length ? bookings.map((booking) => <article key={booking.booking_id} className="flex flex-col gap-4 rounded-2xl border border-slate-100 bg-white p-4"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="text-sm font-extrabold text-ink">{booking.house_name}</h3><BookingStatus status={booking.status} /></div><p className="mt-1 text-xs text-slate-500">{booking.student_name} · {booking.student_email}{booking.student_phone ? ` · ${booking.student_phone}` : ''}</p><p className="mt-1 text-[10px] font-semibold text-forest">Jadwal survey: {new Date(`${booking.survey_date}T00:00:00`).toLocaleDateString('id-ID', { dateStyle: 'long' })}</p>{booking.notes && <p className="mt-2 rounded-lg bg-slate-50 p-2.5 text-[10px] leading-5 text-slate-500">{booking.notes}</p>}{booking.admin_reply && <p className="mt-2 rounded-lg border border-forest/10 bg-mint/60 p-2.5 text-[10px] leading-5 text-forest"><b>Balasan terakhir:</b> {booking.admin_reply}</p>}</div><div className="space-y-2 border-t border-slate-100 pt-3"><label className="block text-[10px] font-bold text-slate-600">Pesan Balasan untuk Mahasiswa<textarea value={bookingReplies[booking.booking_id] ?? ''} onChange={(event) => setBookingReplies((current) => ({ ...current, [booking.booking_id]: event.target.value }))} maxLength={2000} rows="2" placeholder="Jadwal survey disetujui, silakan datang pukul 15.00 WIB dan temui penjaga kos di lokasi" className="mt-1.5 w-full resize-y rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-normal outline-none transition focus:border-forest focus:ring-2 focus:ring-forest/10" /></label><div className="flex flex-wrap gap-2">{booking.status === 'MENUNGGU_ADMIN' ? <><button onClick={() => processBooking(booking.booking_id, 'DITOLAK')} className="rounded-lg border border-rose-200 px-3 py-2 text-[10px] font-bold text-rose-600 transition hover:bg-rose-50">Tolak &amp; Kirim Alasan</button><button onClick={() => processBooking(booking.booking_id, 'DISETUJUI')} className="flex items-center gap-1.5 rounded-lg bg-forest px-3 py-2 text-[10px] font-bold text-white transition hover:bg-ink"><Check size={13} /> Setujui &amp; Kirim Balasan</button></> : <button onClick={() => processBooking(booking.booking_id)} className="flex items-center gap-1.5 rounded-lg bg-forest px-3 py-2 text-[10px] font-bold text-white transition hover:bg-ink"><MessageCircle size={13} /> Kirim balasan terbaru</button>}</div></div></article>) : <EmptyState text="Belum ada pengajuan survey / booking." />}</div>}
+        {tab === 'zones' && <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(310px,.7fr)_1.3fr]">
+          <div className="space-y-3">
+            <div className="rounded-2xl border border-slate-100 bg-white p-4"><h3 className="text-sm font-extrabold text-ink">Tambah zona keamanan</h3><p className="mt-1 text-[10px] text-slate-400">Klik minimal tiga titik pada peta untuk menggambar batas polygon.</p>
+              <Field label="Nama zona" value={zoneForm.zone_name} onChange={(v) => setZoneForm({ ...zoneForm, zone_name: v })} placeholder="Zona permukiman..." />
+              <div className="mt-3 grid grid-cols-2 gap-2"><SelectField label="Keamanan" value={zoneForm.security_level} onChange={(v) => setZoneForm({ ...zoneForm, security_level: v })} options={['TINGGI', 'SEDANG', 'RENDAH']} /><SelectField label="Penerangan" value={zoneForm.lighting_condition} onChange={(v) => setZoneForm({ ...zoneForm, lighting_condition: v })} options={['BAIK', 'MINIM', 'GELAP']} /></div>
+              <textarea rows="2" value={zoneForm.description} onChange={(e) => setZoneForm({ ...zoneForm, description: e.target.value })} placeholder="Deskripsi zona" className="mt-3 w-full rounded-xl border border-slate-200 p-3 text-xs outline-none focus:border-forest" />
+              <div className="mt-3 flex gap-2"><button onClick={() => { setDrawing(drawing === 'zone' ? '' : 'zone'); if (!editingZone) setPoints([]); }} className={`flex-1 rounded-xl py-2.5 text-[10px] font-bold ${drawing === 'zone' ? 'bg-amber-100 text-amber-800' : 'bg-mint text-forest'}`}>{drawing === 'zone' ? `Menggambar · ${points.length} titik` : 'Gambar polygon di peta'}</button><button onClick={addZone} className="rounded-xl bg-forest px-4 text-[10px] font-bold text-white">{editingZone ? 'Perbarui' : 'Simpan'}</button></div>
+            </div>
+            <div className="rounded-2xl border border-slate-100 bg-white p-4"><h3 className="mb-2 text-xs font-extrabold text-ink">Zona terdaftar</h3>{zones.map((zone) => <div key={zone.zone_id} className="flex items-center justify-between border-t border-slate-100 py-2.5"><span className="min-w-0 truncate pr-2 text-[10px] font-semibold text-slate-600">{zone.zone_name} <b className="text-forest">{zone.security_level}</b></span><div className="flex shrink-0 gap-2"><button onClick={() => { setZoneForm({ zone_name: zone.zone_name, security_level: zone.security_level, lighting_condition: zone.lighting_condition, description: zone.description || '' }); setPoints(zone.boundary?.coordinates?.[0]?.slice(0, -1) || []); setEditingZone(zone.zone_id); setDrawing('zone'); }} className="text-[9px] font-bold text-forest">Edit</button><button onClick={() => deleteZone(zone.zone_id)} className="text-rose-400 hover:text-rose-600"><Trash2 size={14} /></button></div></div>)}</div>
+          </div>
+          <div className="relative h-[430px] overflow-hidden rounded-2xl border border-slate-200"><MapView zones={zones} landmarks={landmarks} route={points.length > 1 ? { coordinates: editingZone ? [...points, points[0]] : points } : null} onMapClick={drawing === 'zone' ? mapClick : undefined} /><div className="absolute bottom-3 left-3 z-[400] rounded-lg bg-white px-3 py-2 text-[10px] font-bold text-ink shadow">{drawing === 'zone' ? `${points.length} titik batas terpilih · klik peta untuk menambah` : 'Tampilkan zona keamanan'}</div></div>
+        </div>}
+        {tab === 'landmarks' && <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(310px,.7fr)_1.3fr]">
+          <div className="space-y-3"><div className="rounded-2xl border border-slate-100 bg-white p-4"><h3 className="text-sm font-extrabold text-ink">Tambah landmark</h3><p className="mt-1 text-[10px] text-slate-400">Isi nama lalu klik lokasi fasilitas pada peta.</p><Field label="Nama fasilitas" value={landmarkForm.landmark_name} onChange={(v) => setLandmarkForm({ ...landmarkForm, landmark_name: v })} placeholder="Nama landmark" /><div className="mt-3"><SelectField label="Jenis" value={landmarkForm.landmark_type} onChange={(v) => setLandmarkForm({ ...landmarkForm, landmark_type: v })} options={['GERBANG_KAMPUS', 'FAKULTAS', 'POS_KEAMANAN', 'FASILITAS_UMUM']} /></div><button onClick={() => setDrawing(drawing === 'landmark' ? '' : 'landmark')} className={`mt-3 w-full rounded-xl py-2.5 text-[10px] font-bold ${drawing === 'landmark' ? 'bg-amber-100 text-amber-800' : 'bg-mint text-forest'}`}>{drawing === 'landmark' ? 'Mode landmark · klik peta' : 'Pilih titik di peta'}</button></div>
+            <div className="rounded-2xl border border-slate-100 bg-white p-4"><h3 className="mb-2 text-xs font-extrabold text-ink">Landmark terdaftar</h3>{landmarks.map((landmark) => <div key={landmark.landmark_id} className="flex items-center justify-between border-t border-slate-100 py-2.5"><span className="min-w-0 truncate pr-2 text-[10px] font-semibold text-slate-600">{landmark.landmark_name}</span><button onClick={() => deleteLandmark(landmark.landmark_id)} className="text-rose-400 hover:text-rose-600"><Trash2 size={14} /></button></div>)}</div>
+          </div>
+          <div className="relative h-[430px] overflow-hidden rounded-2xl border border-slate-200"><MapView zones={zones} landmarks={landmarks} onMapClick={drawing === 'landmark' ? mapClick : undefined} /><div className="absolute bottom-3 left-3 z-[400] rounded-lg bg-white px-3 py-2 text-[10px] font-bold text-ink shadow">{drawing === 'landmark' ? 'Klik peta untuk meletakkan landmark' : 'Fasilitas kampus'}</div></div>
+        </div>}
+      </main>
+    </div>
+  );
+}
+
+function SelectField({ label, value, onChange, options }) {
+  return <label className="block text-[10px] font-bold text-slate-500">{label}<select value={value} onChange={(e) => onChange(e.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-[10px] font-semibold text-slate-600">{options.map((option) => <option key={option} value={option}>{option.replaceAll('_', ' ')}</option>)}</select></label>;
+}
+function TabButton({ selected, onClick, children }) {
+  return <button onClick={onClick} className={`whitespace-nowrap border-b-2 px-2 pb-3 text-[11px] font-bold ${selected ? 'border-forest text-forest' : 'border-transparent text-slate-400 hover:text-slate-600'}`}>{children}</button>;
+}
+function StatCard({ icon, label, value }) {
+  return <div className="flex items-center gap-3 rounded-2xl border border-slate-100 bg-white p-4"><span className="grid h-9 w-9 place-items-center rounded-xl bg-mint text-forest">{icon}</span><div><p className="text-[9px] font-bold uppercase tracking-wide text-slate-400">{label}</p><p className="mt-0.5 text-lg font-extrabold text-ink">{value}</p></div></div>;
+}
+function StatusBadge({ status }) {
+  const classes = status === 'APPROVED' ? 'bg-emerald-50 text-emerald-700' : status === 'REJECTED' ? 'bg-rose-50 text-rose-600' : 'bg-amber-50 text-amber-700';
+  return <span className={`rounded-full px-2 py-1 text-[9px] font-extrabold ${classes}`}>{status}</span>;
+}
+function MyBookingsModal({ bookings, loading, onClose, onRefresh }) {
+  return (
+    <div className="fixed inset-0 z-[950] flex items-center justify-center bg-ink/35 p-3 backdrop-blur-sm sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section role="dialog" aria-modal="true" aria-labelledby="my-bookings-title" className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-[26px] border border-white/70 bg-white shadow-2xl">
+        <header className="flex items-start justify-between border-b border-slate-100 bg-mint/60 px-5 py-4 sm:px-6">
+          <div><p className="text-[9px] font-extrabold uppercase tracking-[.16em] text-forest">Pembaruan pengajuan</p><h2 id="my-bookings-title" className="mt-1 text-lg font-extrabold text-ink">Notifikasi &amp; Ajuan Saya</h2><p className="mt-1 text-[10px] text-slate-500">Pantau jadwal survey dan balasan langsung dari Admin.</p></div>
+          <button onClick={onClose} aria-label="Tutup notifikasi" className="rounded-full bg-white p-2 text-slate-500 transition hover:text-ink"><X size={16} /></button>
+        </header>
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 sm:p-5">
+          {loading ? <div className="py-12 text-center text-xs font-semibold text-slate-400">Memuat riwayat pengajuan...</div>
+            : bookings.length ? bookings.map((booking) => <article key={booking.booking_id} className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
+              <div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="text-sm font-extrabold text-ink">{booking.house_name}</h3><p className="mt-1 text-[10px] text-slate-500">Tanggal survey: {new Date(`${booking.survey_date}T00:00:00`).toLocaleDateString('id-ID', { dateStyle: 'long' })}</p></div><BookingStatus status={booking.status} /></div>
+              {booking.notes && <p className="mt-3 rounded-xl bg-slate-50 p-3 text-[10px] leading-5 text-slate-600"><b>Catatan Anda:</b> {booking.notes}</p>}
+              {booking.admin_reply
+                ? <div className="mt-3 rounded-xl border border-forest/15 bg-mint/60 p-3.5"><p className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wide text-forest"><MessageCircle size={13} /> Balasan Langsung dari Admin</p><p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-ink">{booking.admin_reply}</p></div>
+                : booking.status === 'MENUNGGU_ADMIN' && <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2.5 text-[10px] leading-5 text-amber-800">Pengajuan sedang menunggu konfirmasi Admin.</p>}
+            </article>)
+              : <div className="rounded-2xl border border-dashed border-slate-200 px-5 py-12 text-center"><Bell size={24} className="mx-auto text-slate-300" /><p className="mt-3 text-sm font-bold text-slate-600">Belum ada pengajuan survey</p><p className="mt-1 text-xs text-slate-400">Pengajuan yang Anda kirim akan tampil di sini.</p></div>}
+        </div>
+        <footer className="flex justify-end gap-2 border-t border-slate-100 px-4 py-3 sm:px-5">
+          <button onClick={onRefresh} disabled={loading} className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-[10px] font-bold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50">Perbarui status</button>
+          <button onClick={onClose} className="rounded-xl bg-forest px-4 py-2.5 text-[10px] font-bold text-white transition hover:bg-ink">Tutup</button>
+        </footer>
+      </section>
+    </div>
+  );
+}
+function BookingStatus({ status }) {
+  const classes = status === 'DISETUJUI' ? 'bg-emerald-50 text-emerald-700' : status === 'DITOLAK' ? 'bg-rose-50 text-rose-600' : 'bg-amber-50 text-amber-700';
+  const label = status === 'MENUNGGU_ADMIN' ? 'MENUNGGU ADMIN' : status;
+  return <span className={`rounded-full px-2 py-1 text-[9px] font-extrabold ${classes}`}>{label}</span>;
+}
+function EmptyState({ text }) {
+  return <div className="rounded-2xl border border-dashed border-slate-200 bg-white py-14 text-center text-xs font-semibold text-slate-400">{text}</div>;
+}
+function Toast({ message }) {
+  if (!message) return null;
+  return <div className="fixed bottom-4 left-1/2 z-[1000] -translate-x-1/2 rounded-xl bg-ink px-4 py-3 text-xs font-semibold text-white shadow-card">{message}</div>;
+}
+
+export default App;

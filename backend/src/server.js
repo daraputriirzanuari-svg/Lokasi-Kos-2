@@ -1,0 +1,426 @@
+import express from 'express';
+import cors from 'cors';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import dotenv from 'dotenv';
+import { pool, inTransaction } from './db.js';
+import { allowRoles, asyncRoute, requireAuth } from './middleware.js';
+import { lineWkt, normalizeGeoRows, pointWkt, polygonWkt } from './geo.js';
+
+dotenv.config();
+const app = express();
+const port = Number(process.env.PORT || 5000);
+const origin = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
+app.use(cors({ origin, credentials: true }));
+app.use(express.json({ limit: '1mb' }));
+
+const longLat = "'axis-order=long-lat'";
+const pointExpression = `ST_GeomFromText(?, 4326, ${longLat})`;
+const lineExpression = `ST_GeomFromText(?, 4326, ${longLat})`;
+const polygonExpression = `ST_GeomFromText(?, 4326, ${longLat})`;
+const HOUSE_SELECT = `
+  SELECT h.house_id, h.owner_id, h.zone_id, h.house_name, h.address, h.category,
+    h.price_per_month, h.total_rooms, h.available_rooms, h.facilities, h.photo_url,
+    h.verification_status, h.created_at, u.full_name AS owner_name,
+    ST_AsGeoJSON(h.location) AS location_geojson, z.zone_name, z.security_level, z.lighting_condition,
+    ST_Distance_Sphere(h.location, ST_GeomFromText('POINT(106.0755 -2.0625)', 4326, 'axis-order=long-lat')) AS distance_meters,
+    COALESCE(route_stats.route_distance_meters,
+      ST_Distance_Sphere(h.location, ST_GeomFromText('POINT(106.0755 -2.0625)', 4326, 'axis-order=long-lat'))) AS route_distance_meters,
+    CEIL(COALESCE(route_stats.route_distance_meters,
+      ST_Distance_Sphere(h.location, ST_GeomFromText('POINT(106.0755 -2.0625)', 4326, 'axis-order=long-lat'))) * 60 / 5000) AS walking_minutes,
+    CEIL(COALESCE(route_stats.route_distance_meters,
+      ST_Distance_Sphere(h.location, ST_GeomFromText('POINT(106.0755 -2.0625)', 4326, 'axis-order=long-lat'))) * 60 / 30000) AS motorcycle_minutes
+  FROM boarding_houses h
+  LEFT JOIN users u ON u.user_id = h.owner_id
+  LEFT JOIN safe_zones z ON z.zone_id = h.zone_id
+  LEFT JOIN (
+    SELECT house_id, MIN(distance_meters) AS route_distance_meters
+    FROM access_routes
+    GROUP BY house_id
+  ) route_stats ON route_stats.house_id = h.house_id`;
+
+const asyncHandler = asyncRoute;
+const parseNumber = (value, fallback = null) => value === undefined || value === '' ? fallback : Number(value);
+const validEnum = (value, values, field) => {
+  if (!values.includes(value)) throw new Error(`${field} tidak valid.`);
+  return value;
+};
+const parseHouse = (body) => {
+  const required = ['house_name', 'address', 'category', 'location'];
+  for (const key of required) if (body[key] === undefined || body[key] === '') throw new Error(`Kolom ${key} wajib diisi.`);
+  validEnum(body.category, ['PUTRA', 'PUTRI', 'CAMPUR'], 'category');
+  const price = Number(body.price_per_month);
+  const total = Number(body.total_rooms);
+  const available = Number(body.available_rooms ?? total);
+  if (!Number.isInteger(price) || price < 0 || !Number.isInteger(total) || total < 0 || !Number.isInteger(available) || available < 0 || available > total) {
+    throw new Error('Harga dan jumlah kamar harus berupa bilangan valid.');
+  }
+  return { ...body, price_per_month: price, total_rooms: total, available_rooms: available, location_wkt: pointWkt(body.location) };
+};
+
+app.get('/api/health', asyncHandler(async (_req, res) => {
+  await pool.query('SELECT 1');
+  res.json({ status: 'ok', database: 'connected' });
+}));
+
+app.post('/api/auth/register', asyncHandler(async (req, res) => {
+  const { full_name, email, password, phone_number, role = 'STUDENT' } = req.body;
+  if (!full_name || !email || !password || password.length < 8) return res.status(400).json({ message: 'Nama, email, dan kata sandi minimal 8 karakter wajib diisi.' });
+  if (!['STUDENT', 'OWNER'].includes(role)) return res.status(400).json({ message: 'Pendaftaran hanya tersedia untuk mahasiswa dan pemilik kos.' });
+  const hash = await bcrypt.hash(password, 10);
+  try {
+    const [result] = await pool.execute(
+      'INSERT INTO users (full_name, email, password, phone_number, role, is_verified) VALUES (?, ?, ?, ?, ?, ?)',
+      [full_name.trim(), email.trim().toLowerCase(), hash, phone_number || null, role, role === 'STUDENT']
+    );
+    return sendToken(res, { user_id: result.insertId, full_name, email, role });
+  } catch (error) {
+    if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ message: 'Email sudah terdaftar.' });
+    throw error;
+  }
+}));
+
+app.post('/api/auth/login', asyncHandler(async (req, res) => {
+  const { email, password } = req.body;
+  if (!email || !password) return res.status(400).json({ message: 'Email dan kata sandi wajib diisi.' });
+  const [rows] = await pool.execute('SELECT user_id, full_name, email, password, role FROM users WHERE email = ?', [email.trim().toLowerCase()]);
+  if (!rows.length || !(await bcrypt.compare(password, rows[0].password))) return res.status(401).json({ message: 'Email atau kata sandi salah.' });
+  const { password: _password, ...user } = rows[0];
+  sendToken(res, user);
+}));
+
+function sendToken(res, user) {
+  const token = jwt.sign({ user_id: user.user_id, role: user.role, full_name: user.full_name }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN || '1d' });
+  res.json({ token, user });
+}
+
+app.get('/api/houses', asyncHandler(async (req, res) => {
+  const where = ["h.verification_status = 'APPROVED'"];
+  const args = [];
+  if (req.query.category) { where.push('h.category = ?'); args.push(validEnum(req.query.category, ['PUTRA', 'PUTRI', 'CAMPUR'], 'category')); }
+  const min = parseNumber(req.query.min_price);
+  const max = parseNumber(req.query.max_price);
+  if (min !== null && Number.isFinite(min)) { where.push('h.price_per_month >= ?'); args.push(min); }
+  if (max !== null && Number.isFinite(max)) { where.push('h.price_per_month <= ?'); args.push(max); }
+  if (req.query.security_level) { where.push('z.security_level = ?'); args.push(validEnum(req.query.security_level, ['TINGGI', 'SEDANG', 'RENDAH'], 'security_level')); }
+  if (req.query.available_only === 'true') where.push('h.available_rooms > 0');
+  if (req.query.search) { where.push('(h.house_name LIKE ? OR h.address LIKE ?)'); args.push(`%${req.query.search}%`, `%${req.query.search}%`); }
+  const distance = parseNumber(req.query.max_distance_km);
+  if (distance !== null && Number.isFinite(distance)) { where.push(`ST_Distance_Sphere(h.location, ST_GeomFromText('POINT(106.0755 -2.0625)', 4326, 'axis-order=long-lat')) <= ?`); args.push(Math.max(0, distance) * 1000); }
+  const [rows] = await pool.execute(`${HOUSE_SELECT} WHERE ${where.join(' AND ')} ORDER BY h.created_at DESC`, args);
+  res.json(normalizeGeoRows(rows, { location_geojson: 'location' }));
+}));
+
+app.get('/api/houses/:id', asyncHandler(async (req, res) => {
+  const [rows] = await pool.execute(`${HOUSE_SELECT} WHERE h.house_id = ? AND h.verification_status = 'APPROVED'`, [req.params.id]);
+  if (!rows.length) return res.status(404).json({ message: 'Kos tidak ditemukan.' });
+  const house = normalizeGeoRows(rows, { location_geojson: 'location' })[0];
+  const [[routes], [reports], [nearestLandmarks]] = await Promise.all([
+    pool.execute(`SELECT route_id, route_name, route_type, distance_meters, estimated_minutes, ST_AsGeoJSON(path) AS path_geojson FROM access_routes WHERE house_id = ?`, [req.params.id]),
+    pool.execute(`SELECT r.report_id, r.rating_security, r.lighting_score, r.comment, r.report_date, u.full_name FROM security_reports r JOIN users u ON u.user_id = r.user_id WHERE r.house_id = ? ORDER BY r.report_date DESC`, [req.params.id]),
+    pool.execute(
+      `SELECT l.landmark_id, l.landmark_name, l.landmark_type,
+        ST_AsGeoJSON(l.location) AS location_geojson,
+        ST_Distance_Sphere(h.location, l.location) AS distance_meters
+       FROM boarding_houses h CROSS JOIN campus_landmarks l
+       WHERE h.house_id = ?
+       ORDER BY distance_meters ASC LIMIT 3`,
+      [req.params.id]
+    )
+  ]);
+  house.routes = normalizeGeoRows(routes, { path_geojson: 'path' });
+  house.reports = reports;
+  house.nearest_landmarks = normalizeGeoRows(nearestLandmarks, { location_geojson: 'location' });
+  res.json(house);
+}));
+
+app.get('/api/zones', asyncHandler(async (_req, res) => {
+  const [rows] = await pool.query('SELECT zone_id, zone_name, security_level, lighting_condition, description, ST_AsGeoJSON(boundary) AS boundary_geojson FROM safe_zones ORDER BY zone_id');
+  res.json(normalizeGeoRows(rows, { boundary_geojson: 'boundary' }));
+}));
+
+app.get('/api/landmarks', asyncHandler(async (_req, res) => {
+  const [rows] = await pool.query('SELECT landmark_id, landmark_name, landmark_type, ST_AsGeoJSON(location) AS location_geojson FROM campus_landmarks ORDER BY landmark_id');
+  res.json(normalizeGeoRows(rows, { location_geojson: 'location' }));
+}));
+
+app.post('/api/reports', requireAuth, asyncHandler(async (req, res) => {
+  const { house_id, rating_security, lighting_score, comment } = req.body;
+  if (!Number.isInteger(Number(house_id)) || ![rating_security, lighting_score].every((v) => Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 5)) {
+    return res.status(400).json({ message: 'Kos dan nilai keamanan/penerangan (1-5) wajib valid.' });
+  }
+  const [result] = await pool.execute(
+    `INSERT INTO security_reports (house_id, user_id, rating_security, lighting_score, comment)
+     SELECT h.house_id, ?, ?, ?, ? FROM boarding_houses h WHERE h.house_id = ? AND h.verification_status = 'APPROVED'`,
+    [req.user.user_id, Number(rating_security), Number(lighting_score), comment || '', Number(house_id)]
+  );
+  if (!result.affectedRows) return res.status(404).json({ message: 'Kos tidak ditemukan atau belum disetujui.' });
+  res.status(201).json({ report_id: result.insertId, message: 'Ulasan berhasil dikirim.' });
+}));
+
+app.post('/api/bookings', requireAuth, allowRoles('STUDENT'), asyncHandler(async (req, res) => {
+  const { house_id, survey_date, notes = '' } = req.body;
+  const houseId = Number(house_id);
+  const parsedDate = typeof survey_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(survey_date)
+    ? new Date(`${survey_date}T00:00:00.000Z`)
+    : null;
+  if (!Number.isInteger(houseId) || !parsedDate || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== survey_date) {
+    return res.status(400).json({ message: 'Kos dan tanggal survey wajib diisi dengan benar.' });
+  }
+  if (survey_date < new Date().toISOString().slice(0, 10)) {
+    return res.status(400).json({ message: 'Tanggal survey tidak boleh di masa lalu.' });
+  }
+  const [result] = await pool.execute(
+    `INSERT INTO booking_requests (house_id, student_id, survey_date, notes)
+     SELECT house_id, ?, ?, ? FROM boarding_houses
+     WHERE house_id = ? AND verification_status = 'APPROVED' AND available_rooms > 0`,
+    [req.user.user_id, survey_date, String(notes).trim(), houseId]
+  );
+  if (!result.affectedRows) return res.status(409).json({ message: 'Kos tidak tersedia untuk pengajuan survey.' });
+  res.status(201).json({ booking_id: result.insertId, status: 'MENUNGGU_ADMIN', message: 'Pengajuan survey dikirim kepada Admin.' });
+}));
+
+app.get('/api/bookings/my', requireAuth, allowRoles('STUDENT'), asyncHandler(async (req, res) => {
+  const [rows] = await pool.execute(
+    `SELECT b.booking_id, b.house_id, h.house_name,
+      DATE_FORMAT(b.survey_date, '%Y-%m-%d') AS survey_date,
+      b.notes, b.status, b.admin_reply, b.is_read_by_user, b.created_at
+     FROM booking_requests b
+     JOIN boarding_houses h ON h.house_id = b.house_id
+     WHERE b.student_id = ?
+     ORDER BY b.created_at DESC, b.booking_id DESC`,
+    [req.user.user_id]
+  );
+  res.json(rows);
+}));
+
+app.patch('/api/bookings/my/mark-read', requireAuth, allowRoles('STUDENT'), asyncHandler(async (req, res) => {
+  const [result] = await pool.execute(
+    'UPDATE booking_requests SET is_read_by_user = 1 WHERE student_id = ? AND is_read_by_user = 0',
+    [req.user.user_id]
+  );
+  res.json({ updated_count: result.affectedRows, message: 'Notifikasi pengajuan telah ditandai sudah dibaca.' });
+}));
+
+app.get('/api/admin/bookings', requireAuth, allowRoles('ADMIN'), asyncRoute(async (_req, res) => {
+  const [rows] = await pool.query(
+    `SELECT b.booking_id, b.house_id, b.student_id, DATE_FORMAT(b.survey_date, '%Y-%m-%d') AS survey_date,
+      b.notes, b.status, b.admin_reply, b.is_read_by_user, b.created_at,
+      h.house_name, h.address, u.full_name AS student_name, u.email AS student_email, u.phone_number AS student_phone
+     FROM booking_requests b
+     JOIN boarding_houses h ON h.house_id = b.house_id
+     JOIN users u ON u.user_id = b.student_id
+     ORDER BY FIELD(b.status, 'MENUNGGU_ADMIN', 'DISETUJUI', 'DITOLAK'), b.survey_date ASC, b.created_at DESC`
+  );
+  res.json(rows);
+}));
+
+app.patch('/api/admin/bookings/:id', requireAuth, allowRoles('ADMIN'), asyncRoute(async (req, res) => {
+  const hasStatus = Object.prototype.hasOwnProperty.call(req.body, 'status');
+  const hasReply = Object.prototype.hasOwnProperty.call(req.body, 'admin_reply');
+  if (!hasStatus && !hasReply) return res.status(400).json({ message: 'Status atau pesan balasan wajib disertakan.' });
+  const status = hasStatus && ['DISETUJUI', 'DITOLAK'].includes(req.body.status) ? req.body.status : null;
+  if (hasStatus && !status) return res.status(400).json({ message: 'Status harus DISETUJUI atau DITOLAK.' });
+  let adminReply = null;
+  if (hasReply) {
+    if (typeof req.body.admin_reply !== 'string' || req.body.admin_reply.length > 2000) {
+      return res.status(400).json({ message: 'Pesan balasan harus berupa teks maksimal 2000 karakter.' });
+    }
+    adminReply = req.body.admin_reply.trim() || null;
+  }
+  const bookingId = Number(req.params.id);
+  if (!Number.isInteger(bookingId) || bookingId < 1) return res.status(400).json({ message: 'ID pengajuan tidak valid.' });
+  const updates = [];
+  const values = [];
+  if (hasStatus) { updates.push('status = ?'); values.push(status); }
+  if (hasReply) { updates.push('admin_reply = ?'); values.push(adminReply); }
+  updates.push('is_read_by_user = 0');
+  const [result] = await pool.execute(
+    `UPDATE booking_requests SET ${updates.join(', ')} WHERE booking_id = ?`,
+    [...values, bookingId]
+  );
+  if (!result.affectedRows) {
+    const [[booking]] = await pool.execute('SELECT booking_id, status FROM booking_requests WHERE booking_id = ?', [bookingId]);
+    if (!booking) return res.status(404).json({ message: 'Pengajuan booking tidak ditemukan.' });
+    return res.json({ message: 'Pembaruan pengajuan berhasil dikirim kepada mahasiswa.', status: booking.status });
+  }
+  const [[booking]] = await pool.execute('SELECT status FROM booking_requests WHERE booking_id = ?', [bookingId]);
+  res.json({ message: 'Pembaruan pengajuan berhasil dikirim kepada mahasiswa.', status: booking.status });
+}));
+
+app.get('/api/owner/houses', requireAuth, allowRoles('OWNER'), asyncHandler(async (req, res) => {
+  const [rows] = await pool.execute(`${HOUSE_SELECT} WHERE h.owner_id = ? ORDER BY h.created_at DESC`, [req.user.user_id]);
+  const houses = normalizeGeoRows(rows, { location_geojson: 'location' });
+  if (houses.length) {
+    const [routes] = await pool.execute(
+      `SELECT r.house_id, r.route_id, r.route_name, r.route_type, r.distance_meters, r.estimated_minutes,
+        ST_AsGeoJSON(r.path) AS path_geojson
+       FROM access_routes r JOIN boarding_houses h ON h.house_id = r.house_id
+       WHERE h.owner_id = ? ORDER BY r.route_id`,
+      [req.user.user_id]
+    );
+    const routesByHouse = new Map();
+    for (const route of normalizeGeoRows(routes, { path_geojson: 'path' })) {
+      if (!routesByHouse.has(route.house_id)) routesByHouse.set(route.house_id, []);
+      routesByHouse.get(route.house_id).push(route);
+    }
+    for (const house of houses) house.routes = routesByHouse.get(house.house_id) || [];
+  }
+  res.json(houses);
+}));
+
+app.post('/api/owner/houses', requireAuth, allowRoles('OWNER'), asyncHandler(async (req, res) => {
+  const house = parseHouse(req.body);
+  const result = await inTransaction(async (connection) => {
+    const [insert] = await connection.execute(
+      `INSERT INTO boarding_houses (owner_id, zone_id, house_name, address, category, price_per_month, total_rooms, available_rooms, facilities, photo_url, verification_status, location)
+       VALUES (?, (SELECT zone_id FROM safe_zones WHERE ST_Contains(boundary, ${pointExpression}) LIMIT 1), ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ${pointExpression})`,
+      [req.user.user_id, house.location_wkt, house.house_name, house.address, house.category, house.price_per_month, house.total_rooms, house.available_rooms, house.facilities || '', house.photo_url || null, house.location_wkt]
+    );
+    await saveRoutes(connection, insert.insertId, req.body.routes || []);
+    return insert.insertId;
+  });
+  res.status(201).json({ house_id: result, verification_status: 'PENDING', message: 'Kos diajukan untuk moderasi.' });
+}));
+
+app.put('/api/owner/houses/:id', requireAuth, allowRoles('OWNER'), asyncHandler(async (req, res) => {
+  const house = parseHouse(req.body);
+  await inTransaction(async (connection) => {
+    const [existing] = await connection.execute('SELECT house_id FROM boarding_houses WHERE house_id = ? AND owner_id = ?', [req.params.id, req.user.user_id]);
+    if (!existing.length) { const error = new Error('Kos tidak ditemukan atau bukan milik Anda.'); error.status = 404; throw error; }
+    await connection.execute(
+      `UPDATE boarding_houses SET zone_id = (SELECT zone_id FROM safe_zones WHERE ST_Contains(boundary, ${pointExpression}) LIMIT 1),
+       house_name = ?, address = ?, category = ?, price_per_month = ?, total_rooms = ?, available_rooms = ?, facilities = ?, photo_url = ?, location = ${pointExpression}, verification_status = 'PENDING'
+       WHERE house_id = ? AND owner_id = ?`,
+      [house.location_wkt, house.house_name, house.address, house.category, house.price_per_month, house.total_rooms, house.available_rooms, house.facilities || '', house.photo_url || null, house.location_wkt, req.params.id, req.user.user_id]
+    );
+    await connection.execute('DELETE FROM access_routes WHERE house_id = ?', [req.params.id]);
+    await saveRoutes(connection, Number(req.params.id), req.body.routes || []);
+  });
+  res.json({ message: 'Perubahan disimpan dan menunggu moderasi.' });
+}));
+
+app.patch('/api/owner/houses/:id/availability', requireAuth, allowRoles('OWNER'), asyncHandler(async (req, res) => {
+  const availableRooms = Number(req.body.available_rooms);
+  if (!Number.isInteger(availableRooms) || availableRooms < 0) {
+    return res.status(400).json({ message: 'Jumlah kamar tersedia harus berupa bilangan bulat nol atau lebih.' });
+  }
+  const [[house]] = await pool.execute(
+    'SELECT total_rooms FROM boarding_houses WHERE house_id = ? AND owner_id = ?',
+    [req.params.id, req.user.user_id]
+  );
+  if (!house) return res.status(404).json({ message: 'Kos tidak ditemukan atau bukan milik Anda.' });
+  if (availableRooms > house.total_rooms) {
+    return res.status(400).json({ message: 'Jumlah kamar tersedia tidak boleh melebihi total kamar.' });
+  }
+  await pool.execute(
+    'UPDATE boarding_houses SET available_rooms = ? WHERE house_id = ? AND owner_id = ?',
+    [availableRooms, req.params.id, req.user.user_id]
+  );
+  res.json({ message: 'Jumlah kamar tersedia diperbarui.', available_rooms: availableRooms });
+}));
+
+app.delete('/api/owner/houses/:id', requireAuth, allowRoles('OWNER'), asyncHandler(async (req, res) => {
+  const [result] = await pool.execute('DELETE FROM boarding_houses WHERE house_id = ? AND owner_id = ?', [req.params.id, req.user.user_id]);
+  if (!result.affectedRows) return res.status(404).json({ message: 'Kos tidak ditemukan atau bukan milik Anda.' });
+  res.json({ message: 'Kos berhasil dihapus.' });
+}));
+
+async function saveRoutes(connection, houseId, routes) {
+  for (const route of routes) {
+    const path = lineWkt(route.path);
+    const type = validEnum(route.route_type || 'JALAN_KAKI', ['JALAN_KAKI', 'KENDARAAN'], 'route_type');
+    const speed = type === 'KENDARAAN' ? 400 : 80;
+    const metricLine = `ST_Transform(${lineExpression}, 3857)`;
+    await connection.execute(
+      `INSERT INTO access_routes (house_id, route_name, route_type, distance_meters, estimated_minutes, path)
+       VALUES (?, ?, ?, ST_Length(${metricLine}), CEIL(ST_Length(${metricLine}) / ?), ${lineExpression})`,
+      [houseId, route.route_name || 'Rute utama', type, path, path, speed, path]
+    );
+  }
+}
+
+app.get('/api/admin/stats', requireAuth, allowRoles('ADMIN'), asyncHandler(async (_req, res) => {
+  const [[zoneStats], [categoryStats], [rooms], [reports], [totals]] = await Promise.all([
+    pool.query(`SELECT z.zone_id, z.zone_name, z.security_level, COUNT(h.house_id) AS house_count FROM safe_zones z LEFT JOIN boarding_houses h ON h.zone_id = z.zone_id AND h.verification_status = 'APPROVED' GROUP BY z.zone_id`),
+    pool.query(`SELECT category, COUNT(*) AS house_count FROM boarding_houses WHERE verification_status = 'APPROVED' GROUP BY category`),
+    pool.query(`SELECT COALESCE(SUM(available_rooms), 0) AS available_rooms FROM boarding_houses WHERE verification_status = 'APPROVED'`),
+    pool.query('SELECT COUNT(*) AS report_count FROM security_reports'),
+    pool.query(`SELECT COUNT(*) AS house_count FROM boarding_houses WHERE verification_status = 'APPROVED'`)
+  ]);
+  const [[bookingStats]] = await pool.query(
+    `SELECT COUNT(*) AS booking_count,
+      COALESCE(SUM(status = 'MENUNGGU_ADMIN'), 0) AS pending_bookings FROM booking_requests`
+  );
+  res.json({ zones: zoneStats, categories: categoryStats, available_rooms: rooms[0].available_rooms, report_count: reports[0].report_count, approved_houses: totals[0].house_count, ...bookingStats });
+}));
+
+app.get('/api/admin/houses', requireAuth, allowRoles('ADMIN'), asyncHandler(async (req, res) => {
+  const status = req.query.status;
+  const where = status ? 'WHERE h.verification_status = ?' : '';
+  const [rows] = await pool.execute(`${HOUSE_SELECT} ${where} ORDER BY FIELD(h.verification_status, 'PENDING', 'REJECTED', 'APPROVED'), h.created_at DESC`, status ? [validEnum(status, ['PENDING', 'APPROVED', 'REJECTED'], 'status')] : []);
+  res.json(normalizeGeoRows(rows, { location_geojson: 'location' }));
+}));
+
+app.patch('/api/admin/houses/:id/verify', requireAuth, allowRoles('ADMIN'), asyncHandler(async (req, res) => {
+  const status = validEnum(req.body.verification_status, ['APPROVED', 'REJECTED'], 'verification_status');
+  const [result] = await pool.execute('UPDATE boarding_houses SET verification_status = ? WHERE house_id = ?', [status, req.params.id]);
+  if (!result.affectedRows) return res.status(404).json({ message: 'Kos tidak ditemukan.' });
+  res.json({ message: `Kos ${status === 'APPROVED' ? 'disetujui' : 'ditolak'}.` });
+}));
+
+app.post('/api/admin/zones', requireAuth, allowRoles('ADMIN'), asyncHandler(async (req, res) => {
+  const { zone_name, security_level, lighting_condition, description, boundary } = req.body;
+  validEnum(security_level, ['TINGGI', 'SEDANG', 'RENDAH'], 'security_level');
+  validEnum(lighting_condition, ['BAIK', 'MINIM', 'GELAP'], 'lighting_condition');
+  const [result] = await pool.execute(`INSERT INTO safe_zones (zone_name, security_level, lighting_condition, description, boundary) VALUES (?, ?, ?, ?, ${polygonExpression})`,
+    [zone_name, security_level, lighting_condition, description || '', polygonWkt(boundary)]);
+  res.status(201).json({ zone_id: result.insertId });
+}));
+
+app.put('/api/admin/zones/:id', requireAuth, allowRoles('ADMIN'), asyncHandler(async (req, res) => {
+  const { zone_name, security_level, lighting_condition, description, boundary } = req.body;
+  validEnum(security_level, ['TINGGI', 'SEDANG', 'RENDAH'], 'security_level');
+  validEnum(lighting_condition, ['BAIK', 'MINIM', 'GELAP'], 'lighting_condition');
+  const [result] = await pool.execute(`UPDATE safe_zones SET zone_name = ?, security_level = ?, lighting_condition = ?, description = ?, boundary = ${polygonExpression} WHERE zone_id = ?`,
+    [zone_name, security_level, lighting_condition, description || '', polygonWkt(boundary), req.params.id]);
+  if (!result.affectedRows) return res.status(404).json({ message: 'Zona tidak ditemukan.' });
+  res.json({ message: 'Zona diperbarui.' });
+}));
+
+app.delete('/api/admin/zones/:id', requireAuth, allowRoles('ADMIN'), asyncHandler(async (req, res) => {
+  try {
+    const [result] = await pool.execute('DELETE FROM safe_zones WHERE zone_id = ?', [req.params.id]);
+    if (!result.affectedRows) return res.status(404).json({ message: 'Zona tidak ditemukan.' });
+    res.json({ message: 'Zona dihapus.' });
+  } catch (error) {
+    if (error.code === 'ER_ROW_IS_REFERENCED_2') return res.status(409).json({ message: 'Zona masih digunakan kos dan tidak dapat dihapus.' });
+    throw error;
+  }
+}));
+
+app.post('/api/admin/landmarks', requireAuth, allowRoles('ADMIN'), asyncHandler(async (req, res) => {
+  const { landmark_name, landmark_type, location } = req.body;
+  validEnum(landmark_type, ['GERBANG_KAMPUS', 'FAKULTAS', 'POS_KEAMANAN', 'FASILITAS_UMUM'], 'landmark_type');
+  const [result] = await pool.execute(`INSERT INTO campus_landmarks (landmark_name, landmark_type, location) VALUES (?, ?, ${pointExpression})`, [landmark_name, landmark_type, pointWkt(location)]);
+  res.status(201).json({ landmark_id: result.insertId });
+}));
+
+app.delete('/api/admin/landmarks/:id', requireAuth, allowRoles('ADMIN'), asyncHandler(async (req, res) => {
+  const [result] = await pool.execute('DELETE FROM campus_landmarks WHERE landmark_id = ?', [req.params.id]);
+  if (!result.affectedRows) return res.status(404).json({ message: 'Landmark tidak ditemukan.' });
+  res.json({ message: 'Landmark dihapus.' });
+}));
+
+app.use((error, _req, res, _next) => {
+  console.error(error);
+  if (res.headersSent) return;
+  const status = error.status || (error.message?.includes('tidak valid') || error.message?.includes('wajib') || error.message?.includes('harus') ? 400 : 500);
+  res.status(status).json({ message: status === 500 ? 'Terjadi kesalahan pada server.' : error.message });
+});
+
+if (!process.env.JWT_SECRET) {
+  console.error('JWT_SECRET belum disetel. Salin .env.example menjadi .env dan isi rahasia JWT.');
+  process.exit(1);
+}
+app.listen(port, () => console.log(`WebGIS UBB API berjalan di http://localhost:${port}`));
