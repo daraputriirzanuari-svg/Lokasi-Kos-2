@@ -13,6 +13,7 @@ const securityLabel = { TINGGI: 'Aman', SEDANG: 'Cukup aman', RENDAH: 'Perlu per
 const defaultFilters = { search: '', category: '', min_price: '', max_price: '', security_level: '', available_only: false, max_distance_km: 8 };
 const photoOrigin = new URL(import.meta.env.VITE_API_URL || 'http://localhost:5000/api', window.location.origin).origin;
 const resolvePhotoUrl = (url) => !url ? '' : /^https?:\/\//i.test(url) ? url : new URL(url, `${photoOrigin}/`).toString();
+const houseThumbnailUrl = (house) => house?.image_url || house?.photo_url || house?.photos?.[0]?.photo_url || house?.gallery?.[0]?.photo_url || '';
 const maxPhotoSize = 5 * 1024 * 1024;
 const photoTypes = ['image/jpeg', 'image/png', 'image/webp'];
 const onlyDigits = (value) => String(value ?? '').replace(/\D/g, '');
@@ -275,7 +276,7 @@ function HouseCard({ house, selected, compareSelected, isFavorite, onFavorite, o
     <article className={`group flex w-full items-center gap-3 rounded-2xl border bg-white p-2 text-left transition-all duration-300 hover:-translate-y-0.5 hover:shadow-card ${selected ? 'border-forest ring-1 ring-forest' : 'border-white/80'}`}>
       <button type="button" onClick={onClick} className="flex min-w-0 flex-1 items-center gap-3 text-left">
         <div className="house-list-thumbnail relative overflow-hidden rounded-xl bg-gradient-to-br from-mint to-[#d6e7dc]">
-          {house.photo_url && <img src={resolvePhotoUrl(house.photo_url)} alt="" className="h-full w-full object-cover" onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
+          {houseThumbnailUrl(house) && <img src={resolvePhotoUrl(houseThumbnailUrl(house))} alt="" className="h-full w-full object-cover" onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
@@ -342,7 +343,7 @@ function HouseDetail({ house, user, isFavorite, onToggleFavorite, compareSelecte
   const ownerNumber = String(house.owner_phone_number || '').replace(/\D/g, '');
   const whatsappNumber = ownerNumber.startsWith('0') ? `62${ownerNumber.slice(1)}` : ownerNumber.startsWith('8') ? `62${ownerNumber}` : ownerNumber;
   const whatsappMessage = encodeURIComponent(`Halo, saya tertarik dengan ${house.house_name}. Apakah kamar masih tersedia?`);
-  const coverPhoto = house.photo_url || house.photos?.[0]?.photo_url;
+  const coverPhoto = houseThumbnailUrl(house);
   if (minimized) {
     return (
       <section className="house-detail-panel absolute right-3 top-[84px] z-[650] flex w-[min(360px,calc(100%-24px))] items-center gap-3 rounded-2xl border border-white bg-white/95 p-3 shadow-[0_12px_42px_rgba(24,51,45,.2)] backdrop-blur-xl transition-all duration-300 sm:right-5">
@@ -366,7 +367,7 @@ function HouseDetail({ house, user, isFavorite, onToggleFavorite, compareSelecte
         <h2 className="text-xl font-extrabold tracking-tight text-ink">{house.house_name}</h2>
         <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500"><MapPin size={13} />{house.address}</p>
         <button type="button" onClick={onToggleCompare} aria-pressed={compareSelected} className={`mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border py-2.5 text-[11px] font-extrabold transition-all duration-300 ${compareSelected ? 'border-forest bg-forest text-white' : 'border-forest/20 bg-mint text-forest hover:bg-forest hover:text-white'}`}><GitCompareArrows size={14} />{compareSelected ? 'Bandingkan ✓' : '+ Bandingkan kos ini'}</button>
-        <PhotoGallery photos={house.photos || []} fallbackPhoto={house.photo_url} title={house.house_name} />
+        <PhotoGallery photos={house.photos || house.gallery || []} fallbackPhoto={houseThumbnailUrl(house)} title={house.house_name} />
         <p className="mt-4 text-2xl font-extrabold text-forest">{money(house.price_per_month)} <span className="text-xs font-medium text-slate-400">/ bulan</span></p>
         <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
           <DetailFact icon={<BedDouble size={15} />} label="Kamar tersedia" value={`${house.available_rooms} / ${house.total_rooms}`} />
@@ -510,7 +511,7 @@ function CompareModal({ houses, onClose }) {
         <div className="overflow-auto p-4 sm:p-6">
           <div className="grid min-w-[620px] gap-3" style={{ gridTemplateColumns: `140px repeat(${houses.length}, minmax(160px, 1fr))` }}>
             <div />
-            {houses.map((house) => <div key={house.house_id} className="overflow-hidden rounded-2xl border border-slate-100 bg-slate-50"><img src={resolvePhotoUrl(photosByHouse[house.house_id]?.[0]?.photo_url || house.photo_url)} alt={house.house_name} className="h-28 w-full object-cover" /><div className="p-3"><p className="text-xs font-extrabold leading-snug text-ink">{house.house_name}</p><p className="mt-1 text-[9px] text-slate-400">{house.address}</p><PhotoGallery photos={photosByHouse[house.house_id] || []} fallbackPhoto={house.photo_url} title={house.house_name} compact /></div></div>)}
+            {houses.map((house) => <div key={house.house_id} className="overflow-hidden rounded-2xl border border-slate-100 bg-slate-50"><img src={resolvePhotoUrl(photosByHouse[house.house_id]?.[0]?.photo_url || houseThumbnailUrl(house))} alt={house.house_name} className="h-28 w-full object-cover" /><div className="p-3"><p className="text-xs font-extrabold leading-snug text-ink">{house.house_name}</p><p className="mt-1 text-[9px] text-slate-400">{house.address}</p><PhotoGallery photos={photosByHouse[house.house_id] || house.photos || house.gallery || []} fallbackPhoto={houseThumbnailUrl(house)} title={house.house_name} compact /></div></div>)}
             <div className="col-span-full">{photosLoading && <p className="text-center text-[10px] text-slate-400">Memuat foto detail kos...</p>}{photosError && <p role="alert" className="text-center text-[10px] text-rose-600">Foto tambahan gagal dimuat: {photosError}</p>}</div>
             {fields.flatMap(([label, getter]) => [
               <div key={`${label}-label`} className="flex items-center py-3 text-[10px] font-extrabold text-slate-500">{label}</div>,

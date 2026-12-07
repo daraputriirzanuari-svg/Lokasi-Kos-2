@@ -80,6 +80,27 @@ const parseHouse = (body) => {
   return { ...body, price_per_month: price, total_rooms: total, available_rooms: available, location_wkt: pointWkt(body.location) };
 };
 const photoSelect = 'SELECT photo_id, house_id, photo_url, caption FROM kos_photos';
+async function attachFirstPhotos(houses) {
+  if (!houses.length) return houses;
+  const houseIds = houses.map((house) => house.house_id);
+  const placeholders = houseIds.map(() => '?').join(', ');
+  const [photos] = await pool.execute(
+    `SELECT photo.photo_id, photo.house_id, photo.photo_url, photo.caption
+     FROM kos_photos photo
+     JOIN (
+       SELECT house_id, MIN(photo_id) AS photo_id
+       FROM kos_photos
+       WHERE house_id IN (${placeholders})
+       GROUP BY house_id
+     ) first_photo ON first_photo.photo_id = photo.photo_id`,
+    houseIds
+  );
+  const photoByHouse = new Map(photos.map((photo) => [photo.house_id, photo]));
+  return houses.map((house) => {
+    const firstPhoto = photoByHouse.get(house.house_id);
+    return { ...house, photos: firstPhoto ? [firstPhoto] : [] };
+  });
+}
 const requireOwnerHouse = asyncHandler(async (req, res, next) => {
   const houseId = Number(req.params.id);
   if (!Number.isInteger(houseId) || houseId < 1) return res.status(404).json({ message: 'Kos tidak ditemukan atau bukan milik Anda.' });
@@ -155,7 +176,8 @@ app.get('/api/houses', asyncHandler(async (req, res) => {
   const distance = parseNumber(req.query.max_distance_km);
   if (distance !== null && Number.isFinite(distance)) { where.push(`ST_Distance_Sphere(h.location, ST_GeomFromText('POINT(106.0755 -2.0625)', 4326, 'axis-order=long-lat')) <= ?`); args.push(Math.max(0, distance) * 1000); }
   const [rows] = await pool.execute(`${HOUSE_SELECT} WHERE ${where.join(' AND ')} ORDER BY h.created_at DESC`, args);
-  res.json(normalizeGeoRows(rows, { location_geojson: 'location' }));
+  const houses = normalizeGeoRows(rows, { location_geojson: 'location' });
+  res.json(await attachFirstPhotos(houses));
 }));
 
 app.get('/api/houses/:id', asyncHandler(async (req, res) => {
