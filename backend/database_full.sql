@@ -6,6 +6,7 @@ USE pemetaan_kos_ubb_new;
 
 SET FOREIGN_KEY_CHECKS = 0;
 DROP TABLE IF EXISTS booking_requests;
+DROP TABLE IF EXISTS kos_photos;
 DROP TABLE IF EXISTS security_reports;
 DROP TABLE IF EXISTS surrounding_facilities;
 DROP TABLE IF EXISTS access_routes;
@@ -76,6 +77,17 @@ CREATE TABLE access_routes (
   KEY idx_routes_house (house_id),
   SPATIAL INDEX idx_routes_path (path),
   CONSTRAINT fk_routes_house FOREIGN KEY (house_id) REFERENCES boarding_houses (house_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE kos_photos (
+  photo_id INT NOT NULL AUTO_INCREMENT,
+  house_id INT NOT NULL,
+  photo_url VARCHAR(500) NOT NULL,
+  caption VARCHAR(120) NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (photo_id),
+  KEY idx_kos_photos_house (house_id),
+  CONSTRAINT fk_kos_photos_house FOREIGN KEY (house_id) REFERENCES boarding_houses (house_id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE campus_landmarks (

@@ -3,6 +3,12 @@ import cors from 'cors';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import dotenv from 'dotenv';
+import multer from 'multer';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { unlink, writeFile } from 'node:fs/promises';
+import { basename, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { pool, inTransaction } from './db.js';
 import { allowRoles, asyncRoute, requireAuth } from './middleware.js';
 import { lineWkt, normalizeGeoRows, pointWkt, polygonWkt } from './geo.js';
@@ -11,8 +17,24 @@ dotenv.config();
 const app = express();
 const port = Number(process.env.PORT || 5000);
 const origin = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
+const uploadDirectory = fileURLToPath(new URL('../uploads/', import.meta.url));
+mkdirSync(uploadDirectory, { recursive: true });
 app.use(cors({ origin, credentials: true }));
 app.use(express.json({ limit: '1mb' }));
+app.use('/uploads', express.static(uploadDirectory, { immutable: true, maxAge: '1y' }));
+
+const imageUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { files: 10, fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, callback) => {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
+      const error = new Error('Gunakan gambar JPG, PNG, atau WEBP.');
+      error.status = 400;
+      return callback(error);
+    }
+    callback(null, true);
+  }
+});
 
 const longLat = "'axis-order=long-lat'";
 const pointExpression = `ST_GeomFromText(?, 4326, ${longLat})`;
@@ -57,6 +79,31 @@ const parseHouse = (body) => {
   }
   return { ...body, price_per_month: price, total_rooms: total, available_rooms: available, location_wkt: pointWkt(body.location) };
 };
+const photoSelect = 'SELECT photo_id, house_id, photo_url, caption FROM kos_photos';
+const requireOwnerHouse = asyncHandler(async (req, res, next) => {
+  const houseId = Number(req.params.id);
+  if (!Number.isInteger(houseId) || houseId < 1) return res.status(404).json({ message: 'Kos tidak ditemukan atau bukan milik Anda.' });
+  const [rows] = await pool.execute('SELECT house_id FROM boarding_houses WHERE house_id = ? AND owner_id = ?', [houseId, req.user.user_id]);
+  if (!rows.length) return res.status(404).json({ message: 'Kos tidak ditemukan atau bukan milik Anda.' });
+  next();
+});
+
+function detectImageExtension(buffer) {
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'jpg';
+  if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'png';
+  if (buffer.length >= 12 && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP') return 'webp';
+  return null;
+}
+
+async function removeStoredPhoto(photoUrl) {
+  const storedName = String(photoUrl || '').match(/^\/uploads\/([a-f0-9-]+\.(?:jpg|png|webp))$/i)?.[1];
+  if (!storedName || basename(storedName) !== storedName) return;
+  try {
+    await unlink(resolve(uploadDirectory, storedName));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+}
 
 app.get('/api/health', asyncHandler(async (_req, res) => {
   await pool.query('SELECT 1');
@@ -115,7 +162,7 @@ app.get('/api/houses/:id', asyncHandler(async (req, res) => {
   const [rows] = await pool.execute(`${HOUSE_SELECT} WHERE h.house_id = ? AND h.verification_status = 'APPROVED'`, [req.params.id]);
   if (!rows.length) return res.status(404).json({ message: 'Kos tidak ditemukan.' });
   const house = normalizeGeoRows(rows, { location_geojson: 'location' })[0];
-  const [[routes], [reports], [nearestLandmarks]] = await Promise.all([
+  const [[routes], [reports], [nearestLandmarks], [photos]] = await Promise.all([
     pool.execute(`SELECT route_id, route_name, route_type, road_condition, distance_meters, estimated_minutes, ST_AsGeoJSON(path) AS path_geojson FROM access_routes WHERE house_id = ?`, [req.params.id]),
     pool.execute(`SELECT r.report_id, r.rating_security, r.lighting_score, r.comment, r.report_date, u.full_name FROM security_reports r JOIN users u ON u.user_id = r.user_id WHERE r.house_id = ? AND r.report_type = 'ULASAN' ORDER BY r.report_date DESC`, [req.params.id]),
     pool.execute(
@@ -126,12 +173,21 @@ app.get('/api/houses/:id', asyncHandler(async (req, res) => {
        WHERE h.house_id = ?
        ORDER BY distance_meters ASC LIMIT 3`,
       [req.params.id]
-    )
+    ),
+    pool.execute(`${photoSelect} WHERE house_id = ? ORDER BY photo_id`, [req.params.id])
   ]);
   house.routes = normalizeGeoRows(routes, { path_geojson: 'path' });
   house.reports = reports;
   house.nearest_landmarks = normalizeGeoRows(nearestLandmarks, { location_geojson: 'location' });
+  house.photos = photos;
   res.json(house);
+}));
+
+app.get('/api/houses/:id/photos', asyncHandler(async (req, res) => {
+  const [houses] = await pool.execute("SELECT house_id FROM boarding_houses WHERE house_id = ? AND verification_status = 'APPROVED'", [req.params.id]);
+  if (!houses.length) return res.status(404).json({ message: 'Kos tidak ditemukan.' });
+  const [photos] = await pool.execute(`${photoSelect} WHERE house_id = ? ORDER BY photo_id`, [req.params.id]);
+  res.json(photos);
 }));
 
 app.get('/api/zones', asyncHandler(async (_req, res) => {
@@ -276,21 +332,94 @@ app.get('/api/owner/houses', requireAuth, allowRoles('OWNER'), asyncHandler(asyn
   const [rows] = await pool.execute(`${HOUSE_SELECT} WHERE h.owner_id = ? ORDER BY h.created_at DESC`, [req.user.user_id]);
   const houses = normalizeGeoRows(rows, { location_geojson: 'location' });
   if (houses.length) {
-    const [routes] = await pool.execute(
-      `SELECT r.house_id, r.route_id, r.route_name, r.route_type, r.road_condition, r.distance_meters, r.estimated_minutes,
-        ST_AsGeoJSON(r.path) AS path_geojson
-       FROM access_routes r JOIN boarding_houses h ON h.house_id = r.house_id
-       WHERE h.owner_id = ? ORDER BY r.route_id`,
-      [req.user.user_id]
-    );
+    const houseIds = houses.map((house) => house.house_id);
+    const placeholders = houseIds.map(() => '?').join(', ');
+    const [[routes], [photos]] = await Promise.all([
+      pool.execute(
+        `SELECT r.house_id, r.route_id, r.route_name, r.route_type, r.road_condition, r.distance_meters, r.estimated_minutes,
+          ST_AsGeoJSON(r.path) AS path_geojson
+         FROM access_routes r WHERE r.house_id IN (${placeholders}) ORDER BY r.route_id`,
+        houseIds
+      ),
+      pool.execute(`${photoSelect} WHERE house_id IN (${placeholders}) ORDER BY photo_id`, houseIds)
+    ]);
     const routesByHouse = new Map();
     for (const route of normalizeGeoRows(routes, { path_geojson: 'path' })) {
       if (!routesByHouse.has(route.house_id)) routesByHouse.set(route.house_id, []);
       routesByHouse.get(route.house_id).push(route);
     }
-    for (const house of houses) house.routes = routesByHouse.get(house.house_id) || [];
+    const photosByHouse = new Map();
+    for (const photo of photos) {
+      if (!photosByHouse.has(photo.house_id)) photosByHouse.set(photo.house_id, []);
+      photosByHouse.get(photo.house_id).push(photo);
+    }
+    for (const house of houses) {
+      house.routes = routesByHouse.get(house.house_id) || [];
+      house.photos = photosByHouse.get(house.house_id) || [];
+    }
   }
   res.json(houses);
+}));
+
+app.get('/api/owner/houses/:id/photos', requireAuth, allowRoles('OWNER'), requireOwnerHouse, asyncHandler(async (req, res) => {
+  const [photos] = await pool.execute(`${photoSelect} WHERE house_id = ? ORDER BY photo_id`, [req.params.id]);
+  res.json(photos);
+}));
+
+app.post('/api/owner/houses/:id/photos', requireAuth, allowRoles('OWNER'), requireOwnerHouse, imageUpload.array('photos', 10), asyncHandler(async (req, res) => {
+  const files = req.files || [];
+  if (!files.length) return res.status(400).json({ message: 'Pilih setidaknya satu foto untuk diunggah.' });
+  let captions;
+  try {
+    captions = JSON.parse(req.body.captions || '[]');
+  } catch {
+    return res.status(400).json({ message: 'Keterangan foto tidak valid.' });
+  }
+  if (!Array.isArray(captions) || captions.length !== files.length || captions.some((caption) => typeof caption !== 'string' || !caption.trim() || caption.trim().length > 120)) {
+    return res.status(400).json({ message: 'Tambahkan keterangan maksimal 120 karakter untuk setiap foto.' });
+  }
+
+  const imageTypes = files.map((file) => detectImageExtension(file.buffer));
+  if (imageTypes.some((extension) => !extension)) return res.status(400).json({ message: 'Isi file bukan gambar JPG, PNG, atau WEBP yang valid.' });
+
+  const storedFiles = [];
+  try {
+    for (const [index, file] of files.entries()) {
+      const fileName = `${randomUUID()}.${imageTypes[index]}`;
+      const filePath = resolve(uploadDirectory, fileName);
+      await writeFile(filePath, file.buffer, { flag: 'wx' });
+      storedFiles.push({ filePath, photoUrl: `/uploads/${fileName}`, caption: captions[index].trim() });
+    }
+    const photos = await inTransaction(async (connection) => {
+      const insertedPhotos = [];
+      for (const stored of storedFiles) {
+        const [result] = await connection.execute(
+          'INSERT INTO kos_photos (house_id, photo_url, caption) VALUES (?, ?, ?)',
+          [req.params.id, stored.photoUrl, stored.caption]
+        );
+        insertedPhotos.push({ photo_id: result.insertId, house_id: Number(req.params.id), photo_url: stored.photoUrl, caption: stored.caption });
+      }
+      return insertedPhotos;
+    });
+    res.status(201).json({ photos, message: 'Foto detail berhasil diunggah.' });
+  } catch (error) {
+    await Promise.all(storedFiles.map(async (stored) => {
+      try { await unlink(stored.filePath); }
+      catch (cleanupError) { if (cleanupError.code !== 'ENOENT') console.error('Gagal membersihkan file foto setelah upload gagal:', cleanupError); }
+    }));
+    throw error;
+  }
+}));
+
+app.delete('/api/owner/houses/:id/photos/:photoId', requireAuth, allowRoles('OWNER'), requireOwnerHouse, asyncHandler(async (req, res) => {
+  const [photos] = await pool.execute(
+    'SELECT photo_url FROM kos_photos WHERE photo_id = ? AND house_id = ?',
+    [req.params.photoId, req.params.id]
+  );
+  if (!photos.length) return res.status(404).json({ message: 'Foto tidak ditemukan untuk kos ini.' });
+  await pool.execute('DELETE FROM kos_photos WHERE photo_id = ? AND house_id = ?', [req.params.photoId, req.params.id]);
+  await removeStoredPhoto(photos[0].photo_url);
+  res.json({ message: 'Foto detail dihapus.' });
 }));
 
 app.post('/api/owner/houses', requireAuth, allowRoles('OWNER'), asyncHandler(async (req, res) => {
@@ -345,8 +474,15 @@ app.patch('/api/owner/houses/:id/availability', requireAuth, allowRoles('OWNER')
 }));
 
 app.delete('/api/owner/houses/:id', requireAuth, allowRoles('OWNER'), asyncHandler(async (req, res) => {
+  const [photos] = await pool.execute(
+    `SELECT p.photo_url FROM kos_photos p
+     JOIN boarding_houses h ON h.house_id = p.house_id
+     WHERE h.house_id = ? AND h.owner_id = ?`,
+    [req.params.id, req.user.user_id]
+  );
   const [result] = await pool.execute('DELETE FROM boarding_houses WHERE house_id = ? AND owner_id = ?', [req.params.id, req.user.user_id]);
   if (!result.affectedRows) return res.status(404).json({ message: 'Kos tidak ditemukan atau bukan milik Anda.' });
+  await Promise.all(photos.map((photo) => removeStoredPhoto(photo.photo_url)));
   res.json({ message: 'Kos berhasil dihapus.' });
 }));
 
@@ -462,6 +598,11 @@ app.delete('/api/admin/landmarks/:id', requireAuth, allowRoles('ADMIN'), asyncHa
 app.use((error, _req, res, _next) => {
   console.error(error);
   if (res.headersSent) return;
+  if (error instanceof multer.MulterError) {
+    const status = error.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+    const message = error.code === 'LIMIT_FILE_SIZE' ? 'Ukuran setiap foto maksimal 5 MB.' : 'Maksimal 10 foto per unggahan.';
+    return res.status(status).json({ message });
+  }
   const status = error.status || (error.message?.includes('tidak valid') || error.message?.includes('wajib') || error.message?.includes('harus') ? 400 : 500);
   res.status(status).json({ message: status === 500 ? 'Terjadi kesalahan pada server.' : error.message });
 });

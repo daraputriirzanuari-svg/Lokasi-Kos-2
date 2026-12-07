@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownRight, ArrowLeft, ArrowRight, BedDouble, Bell, Building2, Check, ChevronDown, ChevronUp, Clock3,
   GitCompareArrows, Heart, LocateFixed, LogIn, LogOut, Mail, MapPin, MessageCircle,
@@ -11,6 +11,10 @@ const money = (value) => `Rp ${Number(value || 0).toLocaleString('id-ID')}`;
 const categoryLabel = { PUTRA: 'Putra', PUTRI: 'Putri', CAMPUR: 'Campur' };
 const securityLabel = { TINGGI: 'Aman', SEDANG: 'Cukup aman', RENDAH: 'Perlu perhatian' };
 const defaultFilters = { search: '', category: '', min_price: '', max_price: '', security_level: '', available_only: false, max_distance_km: 8 };
+const photoOrigin = new URL(import.meta.env.VITE_API_URL || 'http://localhost:5000/api', window.location.origin).origin;
+const resolvePhotoUrl = (url) => !url ? '' : /^https?:\/\//i.test(url) ? url : new URL(url, `${photoOrigin}/`).toString();
+const maxPhotoSize = 5 * 1024 * 1024;
+const photoTypes = ['image/jpeg', 'image/png', 'image/webp'];
 const onlyDigits = (value) => String(value ?? '').replace(/\D/g, '');
 const formatRupiahInput = (value) => {
   const digits = onlyDigits(value);
@@ -271,7 +275,7 @@ function HouseCard({ house, selected, compareSelected, isFavorite, onFavorite, o
     <article className={`group flex w-full items-center gap-3 rounded-2xl border bg-white p-2 text-left transition-all duration-300 hover:-translate-y-0.5 hover:shadow-card ${selected ? 'border-forest ring-1 ring-forest' : 'border-white/80'}`}>
       <button type="button" onClick={onClick} className="flex min-w-0 flex-1 items-center gap-3 text-left">
         <div className="house-list-thumbnail relative overflow-hidden rounded-xl bg-gradient-to-br from-mint to-[#d6e7dc]">
-          {house.photo_url && <img src={house.photo_url} alt="" className="h-full w-full object-cover" onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
+          {house.photo_url && <img src={resolvePhotoUrl(house.photo_url)} alt="" className="h-full w-full object-cover" onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
@@ -338,6 +342,7 @@ function HouseDetail({ house, user, isFavorite, onToggleFavorite, compareSelecte
   const ownerNumber = String(house.owner_phone_number || '').replace(/\D/g, '');
   const whatsappNumber = ownerNumber.startsWith('0') ? `62${ownerNumber.slice(1)}` : ownerNumber.startsWith('8') ? `62${ownerNumber}` : ownerNumber;
   const whatsappMessage = encodeURIComponent(`Halo, saya tertarik dengan ${house.house_name}. Apakah kamar masih tersedia?`);
+  const coverPhoto = house.photo_url || house.photos?.[0]?.photo_url;
   if (minimized) {
     return (
       <section className="house-detail-panel absolute right-3 top-[84px] z-[650] flex w-[min(360px,calc(100%-24px))] items-center gap-3 rounded-2xl border border-white bg-white/95 p-3 shadow-[0_12px_42px_rgba(24,51,45,.2)] backdrop-blur-xl transition-all duration-300 sm:right-5">
@@ -351,7 +356,7 @@ function HouseDetail({ house, user, isFavorite, onToggleFavorite, compareSelecte
   return (
     <section className="house-detail-panel absolute bottom-3 right-3 top-[150px] z-[600] flex w-[min(430px,calc(100%-24px))] flex-col overflow-hidden rounded-2xl border border-white bg-white shadow-[0_20px_70px_rgba(24,51,45,.24)] transition-all duration-300 sm:bottom-4 sm:right-5">
       <div className="relative h-44 shrink-0 bg-mint">
-        {house.photo_url && <img src={house.photo_url} alt={house.house_name} className="h-full w-full object-cover" />}
+        {coverPhoto && <img src={resolvePhotoUrl(coverPhoto)} alt={house.house_name} className="h-full w-full object-cover" />}
         <button type="button" onClick={onToggleFavorite} aria-label={isFavorite ? 'Hapus dari favorit' : 'Simpan ke favorit'} title={isFavorite ? 'Hapus dari favorit' : 'Simpan ke favorit'} className={`absolute right-[88px] top-3 rounded-full p-2 transition-all duration-300 ${isFavorite ? 'bg-rose-50 text-rose-600' : 'bg-white/90 text-ink hover:bg-white hover:text-rose-600'}`}><Heart size={16} fill={isFavorite ? 'currentColor' : 'none'} /></button>
         <button type="button" onClick={onToggleMinimize} aria-label="Lipat panel detail" title="Lipat panel detail" className="absolute right-12 top-3 rounded-full bg-white/90 p-2 text-ink transition-all duration-300 hover:bg-mint hover:text-forest"><Minimize2 size={16} /></button>
         <button type="button" onClick={onClose} aria-label="Tutup detail kos" title="Tutup detail kos" className="absolute right-3 top-3 rounded-full bg-rose-600 p-2 text-white shadow transition-all duration-300 hover:bg-rose-700"><X size={16} /></button>
@@ -361,6 +366,7 @@ function HouseDetail({ house, user, isFavorite, onToggleFavorite, compareSelecte
         <h2 className="text-xl font-extrabold tracking-tight text-ink">{house.house_name}</h2>
         <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500"><MapPin size={13} />{house.address}</p>
         <button type="button" onClick={onToggleCompare} aria-pressed={compareSelected} className={`mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border py-2.5 text-[11px] font-extrabold transition-all duration-300 ${compareSelected ? 'border-forest bg-forest text-white' : 'border-forest/20 bg-mint text-forest hover:bg-forest hover:text-white'}`}><GitCompareArrows size={14} />{compareSelected ? 'Bandingkan ✓' : '+ Bandingkan kos ini'}</button>
+        <PhotoGallery photos={house.photos || []} fallbackPhoto={house.photo_url} title={house.house_name} />
         <p className="mt-4 text-2xl font-extrabold text-forest">{money(house.price_per_month)} <span className="text-xs font-medium text-slate-400">/ bulan</span></p>
         <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
           <DetailFact icon={<BedDouble size={15} />} label="Kamar tersedia" value={`${house.available_rooms} / ${house.total_rooms}`} />
@@ -446,7 +452,48 @@ function BookingModal({ house, user, onClose, flash, onCreated }) {
   );
 }
 
+function PhotoGallery({ photos = [], fallbackPhoto, title, compact = false }) {
+  const [activePhoto, setActivePhoto] = useState(null);
+  const images = photos.length ? photos : fallbackPhoto ? [{ photo_url: fallbackPhoto, caption: 'Foto utama' }] : [];
+  return (
+    <div className="mt-4">
+      <h3 className="text-xs font-extrabold text-ink">Galeri foto detail kos</h3>
+      {images.length ? <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+        {images.map((photo, index) => <button key={photo.photo_id || `${photo.photo_url}-${index}`} type="button" onClick={() => setActivePhoto(photo)} aria-label={`Lihat foto ${photo.caption || `ke-${index + 1}`} ${title}`} className="group min-w-0 shrink-0 text-left">
+          <img src={resolvePhotoUrl(photo.photo_url)} alt={`${photo.caption || 'Foto kos'} - ${title}`} className={`${compact ? 'h-12 w-12' : 'h-16 w-16'} rounded-lg border border-slate-200 object-cover transition group-hover:ring-2 group-hover:ring-forest`} />
+          {!compact && <span className="mt-1 block max-w-20 truncate text-[9px] font-semibold text-slate-500">{photo.caption || `Foto ${index + 1}`}</span>}
+        </button>)}
+      </div> : <p className="mt-1 text-[10px] text-slate-400">Belum ada foto detail.</p>}
+      {activePhoto && <div className="fixed inset-0 z-[1400] flex items-center justify-center bg-ink/80 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={`Foto ${title}`} onMouseDown={(event) => { if (event.target === event.currentTarget) setActivePhoto(null); }}>
+        <div className="max-w-5xl overflow-hidden rounded-2xl bg-white shadow-2xl">
+          <img src={resolvePhotoUrl(activePhoto.photo_url)} alt={`${activePhoto.caption || 'Foto kos'} - ${title}`} className="max-h-[78vh] max-w-full object-contain" />
+          <div className="flex items-center justify-between gap-4 px-4 py-3"><p className="truncate text-xs font-bold text-ink">{activePhoto.caption || title}</p><button type="button" onClick={() => setActivePhoto(null)} className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-bold text-slate-600 hover:bg-slate-200">Tutup</button></div>
+        </div>
+      </div>}
+    </div>
+  );
+}
+
 function CompareModal({ houses, onClose }) {
+  const [photosByHouse, setPhotosByHouse] = useState({});
+  const [photosLoading, setPhotosLoading] = useState(true);
+  const [photosError, setPhotosError] = useState('');
+  useEffect(() => {
+    let active = true;
+    setPhotosLoading(true);
+    setPhotosError('');
+    Promise.all(houses.map(async (house) => {
+      const { data } = await api.get(`/houses/${house.house_id}`);
+      return [house.house_id, data.photos || []];
+    })).then((entries) => {
+      if (active) setPhotosByHouse(Object.fromEntries(entries));
+    }).catch((error) => {
+      if (active) setPhotosError(messageFromError(error));
+    }).finally(() => {
+      if (active) setPhotosLoading(false);
+    });
+    return () => { active = false; };
+  }, [houses]);
   const fields = [
     ['Harga per bulan', (house) => money(house.price_per_month)],
     ['Kategori', (house) => categoryLabel[house.category]],
@@ -463,7 +510,8 @@ function CompareModal({ houses, onClose }) {
         <div className="overflow-auto p-4 sm:p-6">
           <div className="grid min-w-[620px] gap-3" style={{ gridTemplateColumns: `140px repeat(${houses.length}, minmax(160px, 1fr))` }}>
             <div />
-            {houses.map((house) => <div key={house.house_id} className="overflow-hidden rounded-2xl border border-slate-100 bg-slate-50"><img src={house.photo_url} alt="" className="h-28 w-full object-cover" /><div className="p-3"><p className="text-xs font-extrabold leading-snug text-ink">{house.house_name}</p><p className="mt-1 text-[9px] text-slate-400">{house.address}</p></div></div>)}
+            {houses.map((house) => <div key={house.house_id} className="overflow-hidden rounded-2xl border border-slate-100 bg-slate-50"><img src={resolvePhotoUrl(photosByHouse[house.house_id]?.[0]?.photo_url || house.photo_url)} alt={house.house_name} className="h-28 w-full object-cover" /><div className="p-3"><p className="text-xs font-extrabold leading-snug text-ink">{house.house_name}</p><p className="mt-1 text-[9px] text-slate-400">{house.address}</p><PhotoGallery photos={photosByHouse[house.house_id] || []} fallbackPhoto={house.photo_url} title={house.house_name} compact /></div></div>)}
+            <div className="col-span-full">{photosLoading && <p className="text-center text-[10px] text-slate-400">Memuat foto detail kos...</p>}{photosError && <p role="alert" className="text-center text-[10px] text-rose-600">Foto tambahan gagal dimuat: {photosError}</p>}</div>
             {fields.flatMap(([label, getter]) => [
               <div key={`${label}-label`} className="flex items-center py-3 text-[10px] font-extrabold text-slate-500">{label}</div>,
               ...houses.map((house) => <div key={`${label}-${house.house_id}`} className="flex items-center border-b border-slate-100 py-3 text-[11px] font-semibold leading-5 text-ink">{getter(house)}</div>)
@@ -577,7 +625,7 @@ function OwnerDashboard({ user, onBack, onLogout, flash }) {
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><p className="text-[10px] font-extrabold uppercase tracking-[.16em] text-forest">Kelola properti</p><h2 className="mt-1 text-2xl font-extrabold tracking-tight text-ink">Daftar kos Anda</h2><p className="mt-1 text-xs text-slate-500">Perbarui informasi dan pantau status moderasi kos.</p></div><button onClick={() => setEditing('new')} className="flex items-center justify-center gap-2 rounded-xl bg-forest px-4 py-3 text-xs font-bold text-white hover:bg-ink"><Plus size={16} /> Tambah kos baru</button></div>
         <div className="mt-6 grid gap-3 sm:grid-cols-3"><StatCard icon={<Building2 size={17} />} label="Total properti" value={houses.length} /><StatCard icon={<Shield size={17} />} label="Menunggu moderasi" value={houses.filter((h) => h.verification_status === 'PENDING').length} /><StatCard icon={<BedDouble size={17} />} label="Kamar tersedia" value={houses.reduce((sum, h) => sum + Number(h.available_rooms || 0), 0)} /></div>
         <div className="mt-6 space-y-3">{houses.length ? houses.map((house) => <div key={house.house_id} className="flex flex-col gap-4 rounded-2xl border border-slate-100 bg-white p-4 shadow-sm sm:flex-row sm:items-center">
-          <div className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-xl bg-mint text-forest">{house.photo_url ? <img src={house.photo_url} alt="" className="h-full w-full object-cover" /> : <Building2 size={23} />}</div>
+          <div className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-xl bg-mint text-forest">{(house.photo_url || house.photos?.[0]?.photo_url) ? <img src={resolvePhotoUrl(house.photo_url || house.photos[0].photo_url)} alt="" className="h-full w-full object-cover" /> : <Building2 size={23} />}</div>
           <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="text-sm font-extrabold text-ink">{house.house_name}</h3><StatusBadge status={house.verification_status} /></div><p className="mt-1 truncate text-xs text-slate-400">{house.address}</p><p className="mt-2 text-xs font-bold text-forest">{money(house.price_per_month)}</p>
             <div className="mt-2 flex items-center gap-2 text-[10px] font-semibold text-slate-500"><span>Kamar tersedia</span><button type="button" disabled={availabilityBusy[house.house_id] || house.available_rooms <= 0} onClick={() => updateAvailability(house, -1)} aria-label={`Kurangi kamar tersedia ${house.house_name}`} className="grid h-7 w-7 place-items-center rounded-lg border border-slate-200 text-slate-600 hover:border-forest hover:text-forest disabled:cursor-not-allowed disabled:opacity-40"><Minus size={13} /></button><b className="min-w-10 text-center text-ink">{house.available_rooms}/{house.total_rooms}</b><button type="button" disabled={availabilityBusy[house.house_id] || house.available_rooms >= house.total_rooms} onClick={() => updateAvailability(house, 1)} aria-label={`Tambah kamar tersedia ${house.house_name}`} className="grid h-7 w-7 place-items-center rounded-lg border border-slate-200 text-slate-600 hover:border-forest hover:text-forest disabled:cursor-not-allowed disabled:opacity-40"><Plus size={13} /></button></div>
           </div>
@@ -590,6 +638,12 @@ function OwnerDashboard({ user, onBack, onLogout, flash }) {
 
 function OwnerForm({ initial, zones, landmarks, onCancel, onSaved, flash }) {
   const initialLocation = initial?.location?.coordinates || null;
+  const [savedHouseId, setSavedHouseId] = useState(initial?.house_id || null);
+  const [existingPhotos, setExistingPhotos] = useState(initial?.photos || []);
+  const [pendingPhotos, setPendingPhotos] = useState([]);
+  const pendingPhotosRef = useRef(pendingPhotos);
+  pendingPhotosRef.current = pendingPhotos;
+  const [deletingPhotoId, setDeletingPhotoId] = useState(null);
   const [form, setForm] = useState({
     house_name: initial?.house_name || '', address: initial?.address || '', category: initial?.category || 'PUTRA',
     price_per_month: initial?.price_per_month || '', total_rooms: initial?.total_rooms || '',
@@ -599,9 +653,38 @@ function OwnerForm({ initial, zones, landmarks, onCancel, onSaved, flash }) {
   const [routeMode, setRouteMode] = useState(false);
   const [route, setRoute] = useState(initial?.routes?.[0]?.path?.coordinates || []);
   const [busy, setBusy] = useState(false);
+  useEffect(() => () => pendingPhotosRef.current.forEach((photo) => URL.revokeObjectURL(photo.previewUrl)), []);
   const mapClick = (point) => {
     if (routeMode) setRoute((current) => [...current, point]);
     else setLocation(point);
+  };
+  const selectPhotos = (event) => {
+    const selected = Array.from(event.target.files || []);
+    event.target.value = '';
+    if (!selected.length) return;
+    const valid = selected.filter((file) => photoTypes.includes(file.type) && file.size <= maxPhotoSize);
+    if (valid.length !== selected.length) flash('Pilih file JPG, PNG, atau WEBP dengan ukuran maksimal 5 MB per foto.');
+    if (pendingPhotos.length + valid.length > 10) return flash('Maksimal 10 foto dapat diunggah sekaligus.');
+    setPendingPhotos((current) => [...current, ...valid.map((file, index) => ({
+      id: `${Date.now()}-${index}-${file.name}`,
+      file,
+      caption: '',
+      previewUrl: URL.createObjectURL(file)
+    }))]);
+  };
+  const removePendingPhoto = (photoId) => {
+    const photo = pendingPhotos.find((item) => item.id === photoId);
+    if (photo) URL.revokeObjectURL(photo.previewUrl);
+    setPendingPhotos((current) => current.filter((item) => item.id !== photoId));
+  };
+  const removeExistingPhoto = async (photo) => {
+    setDeletingPhotoId(photo.photo_id);
+    try {
+      await api.delete(`/owner/houses/${initial.house_id}/photos/${photo.photo_id}`);
+      setExistingPhotos((current) => current.filter((item) => item.photo_id !== photo.photo_id));
+      flash('Foto detail dihapus.');
+    } catch (error) { flash(messageFromError(error)); }
+    finally { setDeletingPhotoId(null); }
   };
   const submit = async (event) => {
     event.preventDefault();
@@ -613,8 +696,22 @@ function OwnerForm({ initial, zones, landmarks, onCancel, onSaved, flash }) {
       routes: route.length >= 2 ? [{ route_name: `Rute ${form.house_name || 'kos'} ke kampus`, route_type: 'JALAN_KAKI', path: route }] : []
     };
     try {
-      if (initial) await api.put(`/owner/houses/${initial.house_id}`, body);
-      else await api.post('/owner/houses', body);
+      let houseId = savedHouseId;
+      if (houseId) await api.put(`/owner/houses/${houseId}`, body);
+      else {
+        const { data } = await api.post('/owner/houses', body);
+        houseId = data.house_id;
+        setSavedHouseId(houseId);
+      }
+      if (pendingPhotos.length) {
+        const upload = new FormData();
+        pendingPhotos.forEach((photo) => upload.append('photos', photo.file));
+        upload.append('captions', JSON.stringify(pendingPhotos.map((photo) => photo.caption.trim())));
+        const { data } = await api.post(`/owner/houses/${houseId}/photos`, upload);
+        setExistingPhotos((current) => [...current, ...data.photos]);
+        pendingPhotos.forEach((photo) => URL.revokeObjectURL(photo.previewUrl));
+        setPendingPhotos([]);
+      }
       onSaved();
     } catch (error) { flash(messageFromError(error)); }
     finally { setBusy(false); }
@@ -630,6 +727,25 @@ function OwnerForm({ initial, zones, landmarks, onCancel, onSaved, flash }) {
           <div className="grid grid-cols-2 gap-3"><label className="text-[11px] font-bold text-slate-600">Kategori<select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-xs font-normal"><option value="PUTRA">Putra</option><option value="PUTRI">Putri</option><option value="CAMPUR">Campur</option></select></label><Field label="Harga / bulan" type="number" value={form.price_per_month} onChange={(v) => setForm({ ...form, price_per_month: v })} required placeholder="600000" /></div>
           <div className="grid grid-cols-2 gap-3"><Field label="Jumlah kamar" type="number" value={form.total_rooms} onChange={(v) => setForm({ ...form, total_rooms: v })} required placeholder="10" /><Field label="Kamar tersedia" type="number" value={form.available_rooms} onChange={(v) => setForm({ ...form, available_rooms: v })} required placeholder="3" /></div>
           <Field label="URL foto (opsional)" value={form.photo_url} onChange={(v) => setForm({ ...form, photo_url: v })} placeholder="https://..." />
+          <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3.5">
+            <div><h3 className="text-[11px] font-extrabold text-ink">Galeri Foto Detail Kos</h3><p className="mt-1 text-[9px] leading-4 text-slate-500">Unggah maksimal 10 foto sekaligus, JPG/PNG/WEBP hingga 5 MB per foto.</p></div>
+            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-forest/40 bg-mint/50 px-3 py-3 text-[10px] font-bold text-forest hover:bg-mint"><Plus size={14} /> Pilih banyak foto
+              <input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={selectPhotos} className="sr-only" />
+            </label>
+            {!!existingPhotos.length && <div className="space-y-2"><p className="text-[9px] font-extrabold uppercase tracking-wide text-slate-400">Foto tersimpan</p>{existingPhotos.map((photo) => <div key={photo.photo_id} className="flex items-center gap-2 rounded-xl bg-slate-50 p-2">
+              <img src={resolvePhotoUrl(photo.photo_url)} alt={photo.caption} className="h-12 w-12 shrink-0 rounded-lg object-cover" />
+              <span className="min-w-0 flex-1 truncate text-[10px] font-semibold text-slate-600">{photo.caption}</span>
+              <button type="button" disabled={deletingPhotoId === photo.photo_id} onClick={() => removeExistingPhoto(photo)} aria-label={`Hapus foto ${photo.caption}`} className="rounded-lg p-2 text-rose-500 hover:bg-rose-50 disabled:opacity-50"><Trash2 size={14} /></button>
+            </div>)}</div>}
+            {!!pendingPhotos.length && <div className="space-y-2"><p className="text-[9px] font-extrabold uppercase tracking-wide text-slate-400">Foto siap diunggah</p>{pendingPhotos.map((photo) => <div key={photo.id} className="flex items-center gap-2 rounded-xl bg-slate-50 p-2">
+              <img src={photo.previewUrl} alt="Pratinjau foto yang dipilih" className="h-12 w-12 shrink-0 rounded-lg object-cover" />
+              <div className="min-w-0 flex-1"><p className="truncate text-[9px] text-slate-400">{photo.file.name}</p><input required maxLength="120" value={photo.caption} onChange={(event) => setPendingPhotos((current) => current.map((item) => item.id === photo.id ? { ...item, caption: event.target.value } : item))} placeholder="Keterangan foto (mis. Kamar Tidur)" list="photo-caption-suggestions" className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-[10px] outline-none focus:border-forest" /></div>
+              <button type="button" onClick={() => removePendingPhoto(photo.id)} aria-label={`Hapus foto terpilih ${photo.file.name}`} className="rounded-lg p-2 text-rose-500 hover:bg-rose-50"><Trash2 size={14} /></button>
+            </div>)}
+              <datalist id="photo-caption-suggestions"><option value="Tampak Depan" /><option value="Kamar Tidur" /><option value="Kamar Mandi" /><option value="Parkiran" /></datalist>
+            </div>}
+            {!existingPhotos.length && !pendingPhotos.length && <p className="text-[10px] text-slate-400">Belum ada foto detail tersimpan.</p>}
+          </section>
           <label className="block text-[11px] font-bold text-slate-600">Fasilitas<textarea rows="2" value={form.facilities} onChange={(e) => setForm({ ...form, facilities: e.target.value })} placeholder="WiFi, parkir, dapur..." className="mt-1.5 w-full resize-none rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-normal outline-none focus:border-forest" /></label>
           <div className="rounded-xl bg-mint p-3 text-[10px] leading-5 text-forest"><b>Lokasi dipilih di peta.</b> Klik peta untuk titik kos, lalu aktifkan mode rute dan klik titik-titik jalan menuju kampus. Zona keamanan terdeteksi otomatis.</div>
           <p className="text-[10px] font-semibold text-slate-500">Koordinat: {location ? `${location[1].toFixed(5)}, ${location[0].toFixed(5)}` : 'Belum dipilih'}</p>

@@ -16,7 +16,7 @@ Aplikasi WebGIS untuk mencari dan memetakan rumah kos di sekitar Universitas Ban
 ### Pemilik Kos / Owner
 
 - Mengelola daftar kos milik sendiri dan melihat status verifikasinya.
-- Menambahkan atau mengubah informasi kos, titik lokasi, dan rute akses.
+- Menambahkan atau mengubah informasi kos, titik lokasi, rute akses, foto utama melalui URL, dan galeri foto JPG/PNG/WEBP dengan keterangan.
 - Memperbarui jumlah kamar yang tersedia.
 
 ### Admin
@@ -32,7 +32,7 @@ Laporan keamanan mahasiswa dan ulasan rating merupakan jenis data yang berbeda p
 ## Teknologi
 
 - **Frontend:** React, Vite, Tailwind CSS, Axios, Lucide React, Leaflet.js, React-Leaflet.
-- **Backend:** Node.js, Express.js, MySQL2, CORS, Dotenv, Bcryptjs, dan JSON Web Token (JWT).
+- **Backend:** Node.js, Express.js, MySQL2, Multer, CORS, Dotenv, Bcryptjs, dan JSON Web Token (JWT).
 - **Database:** MySQL 8 dengan dukungan data spasial. Laragon dan phpMyAdmin dapat digunakan untuk menjalankan MySQL dan mengimpor seed database.
 
 ## Struktur Folder
@@ -43,6 +43,8 @@ Laporan keamanan mahasiswa dan ulasan rating merupakan jenis data yang berbeda p
 │   ├── database_full.sql
 │   ├── .env.example
 │   ├── package.json
+│   ├── migrations/
+│   ├── uploads/
 │   └── src/
 ├── frontend/
 │   ├── .env.example
@@ -51,7 +53,7 @@ Laporan keamanan mahasiswa dan ulasan rating merupakan jenis data yang berbeda p
 └── README.md
 ```
 
-`backend/database_full.sql` berisi skema dan data awal untuk database `pemetaan_kos_ubb_new`, termasuk tabel fasilitas sekitar, kondisi jalan pada rute, dan kolom status laporan keamanan. Skrip ini menghapus lalu membuat ulang tabel saat diimpor; cadangkan data sebelum mengimpor ulang.
+`backend/database_full.sql` berisi skema dan data awal untuk database `pemetaan_kos_ubb_new`, termasuk tabel `kos_photos`, fasilitas sekitar, kondisi jalan pada rute, dan kolom status laporan keamanan. Skrip ini menghapus lalu membuat ulang tabel saat diimpor; cadangkan data sebelum mengimpor ulang.
 
 ## Instalasi dan Menjalankan Secara Lokal
 
@@ -61,7 +63,7 @@ Laporan keamanan mahasiswa dan ulasan rating merupakan jenis data yang berbeda p
 2. Pilih menu **Import**, pilih `backend/database_full.sql`, kemudian jalankan proses impor.
 3. Skrip akan membuat database `pemetaan_kos_ubb_new` dan tabel-tabel aplikasi. **Perhatian:** skrip menghapus dan membuat ulang tabel aplikasi yang ada, sehingga data lama pada tabel tersebut akan hilang. Cadangkan data terlebih dahulu jika diperlukan.
 
-Jika database WebGIS sudah berisi data yang ingin dipertahankan, jangan impor skrip reset tersebut. Jalankan `backend/migrations/upgrade_security_reports_facilities.sql` satu kali pada database yang sudah ada untuk menambahkan kondisi jalan, jenis/status laporan, serta fasilitas sampel.
+Jika database WebGIS sudah berisi data yang ingin dipertahankan, jangan impor skrip reset tersebut. Jalankan migrasi yang belum diterapkan satu kali pada database yang sudah ada: `backend/migrations/upgrade_security_reports_facilities.sql` untuk kondisi jalan, jenis/status laporan, dan fasilitas sampel; kemudian `backend/migrations/add_kos_photos.sql` untuk galeri foto kos.
 
 ### Konfigurasi backend
 
@@ -90,6 +92,8 @@ Jika database WebGIS sudah berisi data yang ingin dipertahankan, jangan impor sk
    ```
 
    API berjalan pada `http://localhost:5000`.
+
+Foto unggahan disimpan pada `backend/uploads/` dan disajikan melalui path `/uploads/`. Folder dibuat otomatis saat backend berjalan; file gambar dibatasi JPG/PNG/WEBP, maksimal 5 MB per file dan 10 file per sekali unggah. Endpoint pengelolaan Owner menggunakan `/api/owner/houses/:id/photos` (GET/POST) serta `/api/owner/houses/:id/photos/:photoId` (DELETE), dan memeriksa kepemilikan kos.
 
 ### Konfigurasi frontend
 
