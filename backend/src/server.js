@@ -98,7 +98,11 @@ async function attachFirstPhotos(houses) {
   const photoByHouse = new Map(photos.map((photo) => [photo.house_id, photo]));
   return houses.map((house) => {
     const firstPhoto = photoByHouse.get(house.house_id);
-    return { ...house, photos: firstPhoto ? [firstPhoto] : [] };
+    return {
+      ...house,
+      image_url: house.image_url || house.photo_url || firstPhoto?.photo_url || null,
+      photos: firstPhoto ? [firstPhoto] : []
+    };
   });
 }
 const requireOwnerHouse = asyncHandler(async (req, res, next) => {
