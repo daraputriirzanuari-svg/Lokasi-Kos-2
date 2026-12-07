@@ -21,7 +21,7 @@ const polygonExpression = `ST_GeomFromText(?, 4326, ${longLat})`;
 const HOUSE_SELECT = `
   SELECT h.house_id, h.owner_id, h.zone_id, h.house_name, h.address, h.category,
     h.price_per_month, h.total_rooms, h.available_rooms, h.facilities, h.photo_url,
-    h.verification_status, h.created_at, u.full_name AS owner_name,
+    h.verification_status, h.created_at, u.full_name AS owner_name, u.phone_number AS owner_phone_number,
     ST_AsGeoJSON(h.location) AS location_geojson, z.zone_name, z.security_level, z.lighting_condition,
     ST_Distance_Sphere(h.location, ST_GeomFromText('POINT(106.0755 -2.0625)', 4326, 'axis-order=long-lat')) AS distance_meters,
     COALESCE(route_stats.route_distance_meters,
@@ -116,8 +116,8 @@ app.get('/api/houses/:id', asyncHandler(async (req, res) => {
   if (!rows.length) return res.status(404).json({ message: 'Kos tidak ditemukan.' });
   const house = normalizeGeoRows(rows, { location_geojson: 'location' })[0];
   const [[routes], [reports], [nearestLandmarks]] = await Promise.all([
-    pool.execute(`SELECT route_id, route_name, route_type, distance_meters, estimated_minutes, ST_AsGeoJSON(path) AS path_geojson FROM access_routes WHERE house_id = ?`, [req.params.id]),
-    pool.execute(`SELECT r.report_id, r.rating_security, r.lighting_score, r.comment, r.report_date, u.full_name FROM security_reports r JOIN users u ON u.user_id = r.user_id WHERE r.house_id = ? ORDER BY r.report_date DESC`, [req.params.id]),
+    pool.execute(`SELECT route_id, route_name, route_type, road_condition, distance_meters, estimated_minutes, ST_AsGeoJSON(path) AS path_geojson FROM access_routes WHERE house_id = ?`, [req.params.id]),
+    pool.execute(`SELECT r.report_id, r.rating_security, r.lighting_score, r.comment, r.report_date, u.full_name FROM security_reports r JOIN users u ON u.user_id = r.user_id WHERE r.house_id = ? AND r.report_type = 'ULASAN' ORDER BY r.report_date DESC`, [req.params.id]),
     pool.execute(
       `SELECT l.landmark_id, l.landmark_name, l.landmark_type,
         ST_AsGeoJSON(l.location) AS location_geojson,
@@ -144,6 +144,11 @@ app.get('/api/landmarks', asyncHandler(async (_req, res) => {
   res.json(normalizeGeoRows(rows, { location_geojson: 'location' }));
 }));
 
+app.get('/api/facilities', asyncHandler(async (_req, res) => {
+  const [rows] = await pool.query('SELECT facility_id, facility_name, facility_type, ST_AsGeoJSON(location) AS location_geojson FROM surrounding_facilities ORDER BY facility_type, facility_name');
+  res.json(normalizeGeoRows(rows, { location_geojson: 'location' }));
+}));
+
 app.post('/api/reports', requireAuth, asyncHandler(async (req, res) => {
   const { house_id, rating_security, lighting_score, comment } = req.body;
   if (!Number.isInteger(Number(house_id)) || ![rating_security, lighting_score].every((v) => Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 5)) {
@@ -156,6 +161,25 @@ app.post('/api/reports', requireAuth, asyncHandler(async (req, res) => {
   );
   if (!result.affectedRows) return res.status(404).json({ message: 'Kos tidak ditemukan atau belum disetujui.' });
   res.status(201).json({ report_id: result.insertId, message: 'Ulasan berhasil dikirim.' });
+}));
+
+app.post('/api/security-reports', requireAuth, allowRoles('STUDENT'), asyncHandler(async (req, res) => {
+  const houseId = Number(req.body.house_id);
+  const title = typeof req.body.title === 'string' ? req.body.title.trim() : '';
+  const description = typeof req.body.description === 'string' ? req.body.description.trim() : '';
+  const urgency = req.body.urgency;
+  if (!Number.isInteger(houseId) || !title || title.length > 150 || !description || description.length > 2000) {
+    return res.status(400).json({ message: 'Kos, judul, dan deskripsi laporan wajib diisi dengan benar.' });
+  }
+  validEnum(urgency, ['RENDAH', 'SEDANG', 'TINGGI'], 'urgency');
+  const [result] = await pool.execute(
+    `INSERT INTO security_reports (house_id, user_id, rating_security, lighting_score, comment, report_type, report_title, report_description, urgency, status)
+     SELECT h.house_id, ?, 3, 3, ?, 'LAPORAN', ?, ?, ?, 'DIPROSES'
+     FROM boarding_houses h WHERE h.house_id = ? AND h.verification_status = 'APPROVED'`,
+    [req.user.user_id, description, title, description, urgency, houseId]
+  );
+  if (!result.affectedRows) return res.status(404).json({ message: 'Kos tidak ditemukan atau belum disetujui.' });
+  res.status(201).json({ report_id: result.insertId, message: 'Laporan keamanan berhasil dikirim.' });
 }));
 
 app.post('/api/bookings', requireAuth, allowRoles('STUDENT'), asyncHandler(async (req, res) => {
@@ -253,7 +277,7 @@ app.get('/api/owner/houses', requireAuth, allowRoles('OWNER'), asyncHandler(asyn
   const houses = normalizeGeoRows(rows, { location_geojson: 'location' });
   if (houses.length) {
     const [routes] = await pool.execute(
-      `SELECT r.house_id, r.route_id, r.route_name, r.route_type, r.distance_meters, r.estimated_minutes,
+      `SELECT r.house_id, r.route_id, r.route_name, r.route_type, r.road_condition, r.distance_meters, r.estimated_minutes,
         ST_AsGeoJSON(r.path) AS path_geojson
        FROM access_routes r JOIN boarding_houses h ON h.house_id = r.house_id
        WHERE h.owner_id = ? ORDER BY r.route_id`,
@@ -345,7 +369,7 @@ app.get('/api/admin/stats', requireAuth, allowRoles('ADMIN'), asyncHandler(async
     pool.query(`SELECT z.zone_id, z.zone_name, z.security_level, COUNT(h.house_id) AS house_count FROM safe_zones z LEFT JOIN boarding_houses h ON h.zone_id = z.zone_id AND h.verification_status = 'APPROVED' GROUP BY z.zone_id`),
     pool.query(`SELECT category, COUNT(*) AS house_count FROM boarding_houses WHERE verification_status = 'APPROVED' GROUP BY category`),
     pool.query(`SELECT COALESCE(SUM(available_rooms), 0) AS available_rooms FROM boarding_houses WHERE verification_status = 'APPROVED'`),
-    pool.query('SELECT COUNT(*) AS report_count FROM security_reports'),
+    pool.query("SELECT COUNT(*) AS report_count FROM security_reports WHERE report_type = 'LAPORAN'"),
     pool.query(`SELECT COUNT(*) AS house_count FROM boarding_houses WHERE verification_status = 'APPROVED'`)
   ]);
   const [[bookingStats]] = await pool.query(
@@ -360,6 +384,29 @@ app.get('/api/admin/houses', requireAuth, allowRoles('ADMIN'), asyncHandler(asyn
   const where = status ? 'WHERE h.verification_status = ?' : '';
   const [rows] = await pool.execute(`${HOUSE_SELECT} ${where} ORDER BY FIELD(h.verification_status, 'PENDING', 'REJECTED', 'APPROVED'), h.created_at DESC`, status ? [validEnum(status, ['PENDING', 'APPROVED', 'REJECTED'], 'status')] : []);
   res.json(normalizeGeoRows(rows, { location_geojson: 'location' }));
+}));
+
+app.get('/api/admin/security-reports', requireAuth, allowRoles('ADMIN'), asyncHandler(async (_req, res) => {
+  const [rows] = await pool.query(
+    `SELECT r.report_id, r.report_title, r.report_description, r.urgency, r.status, r.report_date,
+      h.house_id, h.house_name, u.full_name AS student_name, u.email AS student_email
+     FROM security_reports r
+     JOIN boarding_houses h ON h.house_id = r.house_id
+     JOIN users u ON u.user_id = r.user_id
+     WHERE r.report_type = 'LAPORAN'
+     ORDER BY FIELD(r.status, 'DIPROSES', 'SELESAI'), r.report_date DESC`
+  );
+  res.json(rows);
+}));
+
+app.patch('/api/admin/security-reports/:id', requireAuth, allowRoles('ADMIN'), asyncHandler(async (req, res) => {
+  const status = validEnum(req.body.status, ['DIPROSES', 'SELESAI'], 'status');
+  const [result] = await pool.execute(
+    "UPDATE security_reports SET status = ? WHERE report_id = ? AND report_type = 'LAPORAN'",
+    [status, req.params.id]
+  );
+  if (!result.affectedRows) return res.status(404).json({ message: 'Laporan keamanan tidak ditemukan.' });
+  res.json({ message: `Status laporan diperbarui menjadi ${status === 'SELESAI' ? 'Selesai' : 'Diproses'}.` });
 }));
 
 app.patch('/api/admin/houses/:id/verify', requireAuth, allowRoles('ADMIN'), asyncHandler(async (req, res) => {

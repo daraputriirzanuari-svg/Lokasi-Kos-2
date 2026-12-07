@@ -7,6 +7,7 @@ USE pemetaan_kos_ubb_new;
 SET FOREIGN_KEY_CHECKS = 0;
 DROP TABLE IF EXISTS booking_requests;
 DROP TABLE IF EXISTS security_reports;
+DROP TABLE IF EXISTS surrounding_facilities;
 DROP TABLE IF EXISTS access_routes;
 DROP TABLE IF EXISTS boarding_houses;
 DROP TABLE IF EXISTS campus_landmarks;
@@ -67,6 +68,7 @@ CREATE TABLE access_routes (
   house_id INT NOT NULL,
   route_name VARCHAR(100) NOT NULL,
   route_type ENUM('JALAN_KAKI','KENDARAAN') NOT NULL DEFAULT 'JALAN_KAKI',
+  road_condition ENUM('BAIK','SEDANG','PERLU_PERHATIAN') NOT NULL DEFAULT 'BAIK',
   distance_meters FLOAT NOT NULL DEFAULT 0,
   estimated_minutes INT NOT NULL DEFAULT 0,
   path LINESTRING NOT NULL SRID 4326,
@@ -85,10 +87,24 @@ CREATE TABLE campus_landmarks (
   SPATIAL INDEX idx_landmarks_location (location)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+CREATE TABLE surrounding_facilities (
+  facility_id INT NOT NULL AUTO_INCREMENT,
+  facility_name VARCHAR(100) NOT NULL,
+  facility_type ENUM('WARUNG_MAKAN','LAUNDRY','MINIMARKET_ATM') NOT NULL,
+  location POINT NOT NULL SRID 4326,
+  PRIMARY KEY (facility_id),
+  SPATIAL INDEX idx_surrounding_facilities_location (location)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 CREATE TABLE security_reports (
   report_id INT NOT NULL AUTO_INCREMENT,
   house_id INT NOT NULL,
   user_id INT NOT NULL,
+  report_type ENUM('ULASAN','LAPORAN') NOT NULL DEFAULT 'ULASAN',
+  report_title VARCHAR(150) DEFAULT NULL,
+  report_description TEXT DEFAULT NULL,
+  urgency ENUM('RENDAH','SEDANG','TINGGI') DEFAULT NULL,
+  status ENUM('DIPROSES','SELESAI') NOT NULL DEFAULT 'DIPROSES',
   rating_security INT NOT NULL,
   lighting_score INT NOT NULL,
   comment TEXT,
@@ -169,6 +185,8 @@ INSERT INTO access_routes (house_id, route_name, route_type, distance_meters, es
 
 UPDATE access_routes
 SET estimated_minutes = CEIL(distance_meters / CASE WHEN route_type = 'KENDARAAN' THEN 400 ELSE 80 END);
+UPDATE access_routes SET road_condition = 'SEDANG' WHERE house_id IN (5, 9);
+UPDATE access_routes SET road_condition = 'PERLU_PERHATIAN' WHERE house_id IN (8, 12);
 
 INSERT INTO campus_landmarks (landmark_name, landmark_type, location) VALUES
 ('Gerbang Utama Universitas Bangka Belitung', 'GERBANG_KAMPUS', ST_GeomFromText('POINT(106.0755 -2.0625)',4326,'axis-order=long-lat')),
@@ -178,6 +196,15 @@ INSERT INTO campus_landmarks (landmark_name, landmark_type, location) VALUES
 ('Pos Keamanan Fakultas Teknik', 'POS_KEAMANAN', ST_GeomFromText('POINT(106.0738 -2.0618)',4326,'axis-order=long-lat')),
 ('Minimarket Balunijuk', 'FASILITAS_UMUM', ST_GeomFromText('POINT(106.0717 -2.0638)',4326,'axis-order=long-lat')),
 ('Area Parkir Kampus', 'FASILITAS_UMUM', ST_GeomFromText('POINT(106.0762 -2.0608)',4326,'axis-order=long-lat'));
+
+INSERT INTO surrounding_facilities (facility_name, facility_type, location) VALUES
+('Warung Makan Bu Yati', 'WARUNG_MAKAN', ST_GeomFromText('POINT(106.0735 -2.0630)',4326,'axis-order=long-lat')),
+('Warung Sederhana Balunijuk', 'WARUNG_MAKAN', ST_GeomFromText('POINT(106.0770 -2.0640)',4326,'axis-order=long-lat')),
+('Warung Makan Kampus', 'WARUNG_MAKAN', ST_GeomFromText('POINT(106.0718 -2.0619)',4326,'axis-order=long-lat')),
+('Laundry Kilat Balunijuk', 'LAUNDRY', ST_GeomFromText('POINT(106.0748 -2.0640)',4326,'axis-order=long-lat')),
+('Laundry Bersih', 'LAUNDRY', ST_GeomFromText('POINT(106.0728 -2.0650)',4326,'axis-order=long-lat')),
+('Minimarket Balunijuk', 'MINIMARKET_ATM', ST_GeomFromText('POINT(106.0717 -2.0638)',4326,'axis-order=long-lat')),
+('ATM Area Kampus', 'MINIMARKET_ATM', ST_GeomFromText('POINT(106.0762 -2.0608)',4326,'axis-order=long-lat'));
 
 INSERT INTO security_reports (house_id, user_id, rating_security, lighting_score, comment) VALUES
 (1, 7, 5, 5, 'Jalan menuju gerbang ramai dan terang pada malam hari.'),
@@ -189,3 +216,4 @@ ALTER TABLE safe_zones AUTO_INCREMENT = 5;
 ALTER TABLE boarding_houses AUTO_INCREMENT = 13;
 ALTER TABLE access_routes AUTO_INCREMENT = 13;
 ALTER TABLE campus_landmarks AUTO_INCREMENT = 8;
+ALTER TABLE surrounding_facilities AUTO_INCREMENT = 8;

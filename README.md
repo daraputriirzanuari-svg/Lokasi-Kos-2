@@ -7,8 +7,10 @@ Aplikasi WebGIS untuk mencari dan memetakan rumah kos di sekitar Universitas Ban
 ### Mahasiswa / Pencari Kos
 
 - Menjelajahi kos pada peta interaktif dan mencari berdasarkan nama, kategori, harga, keamanan, ketersediaan kamar, serta jarak ke kampus.
-- Melihat detail kos, fasilitas, rute akses, perkiraan waktu tempuh, dan fasilitas kampus terdekat.
-- Menyimpan kos ke favorit dan membandingkan hingga tiga pilihan.
+- Melihat rute jalan kaki dari kos ke Gerbang Utama UBB beserta jarak, waktu tempuh, dan kondisi jalan.
+- Menyalakan atau mematikan layer titik warung makan, laundry, serta minimarket/ATM di sekitar Balunijuk.
+- Menyimpan kos ke favorit dan membandingkan hingga tiga pilihan berdasarkan foto, kategori, harga, jarak, zona keamanan, kamar, dan fasilitas.
+- Menghubungi pemilik kos melalui WhatsApp menggunakan nomor telepon pemilik pada data kos.
 - Mengajukan survey atau booking kamar, melihat balasan Admin, dan mengirim laporan keamanan.
 
 ### Pemilik Kos / Owner
@@ -23,6 +25,9 @@ Aplikasi WebGIS untuk mencari dan memetakan rumah kos di sekitar Universitas Ban
 - Memverifikasi atau menolak pendaftaran kos.
 - Mengelola zona keamanan dan landmark kampus.
 - Memproses pengajuan survey serta mengirim balasan kepada mahasiswa.
+- Meninjau laporan kondisi keamanan/penerangan jalan dan mengubah statusnya menjadi **Diproses** atau **Selesai**.
+
+Laporan keamanan mahasiswa dan ulasan rating merupakan jenis data yang berbeda pada tabel `security_reports`. Fasilitas sekitar kos adalah data sampel presentasi pada tabel `surrounding_facilities`; koordinatnya merupakan contoh area Balunijuk dan dapat diperbarui sesuai survei lapangan.
 
 ## Teknologi
 
@@ -46,7 +51,7 @@ Aplikasi WebGIS untuk mencari dan memetakan rumah kos di sekitar Universitas Ban
 └── README.md
 ```
 
-`backend/database_full.sql` berisi skema dan data awal untuk database `pemetaan_kos_ubb_new`.
+`backend/database_full.sql` berisi skema dan data awal untuk database `pemetaan_kos_ubb_new`, termasuk tabel fasilitas sekitar, kondisi jalan pada rute, dan kolom status laporan keamanan. Skrip ini menghapus lalu membuat ulang tabel saat diimpor; cadangkan data sebelum mengimpor ulang.
 
 ## Instalasi dan Menjalankan Secara Lokal
 
@@ -55,6 +60,8 @@ Aplikasi WebGIS untuk mencari dan memetakan rumah kos di sekitar Universitas Ban
 1. Jalankan MySQL melalui Laragon, lalu buka phpMyAdmin.
 2. Pilih menu **Import**, pilih `backend/database_full.sql`, kemudian jalankan proses impor.
 3. Skrip akan membuat database `pemetaan_kos_ubb_new` dan tabel-tabel aplikasi. **Perhatian:** skrip menghapus dan membuat ulang tabel aplikasi yang ada, sehingga data lama pada tabel tersebut akan hilang. Cadangkan data terlebih dahulu jika diperlukan.
+
+Jika database WebGIS sudah berisi data yang ingin dipertahankan, jangan impor skrip reset tersebut. Jalankan `backend/migrations/upgrade_security_reports_facilities.sql` satu kali pada database yang sudah ada untuk menambahkan kondisi jalan, jenis/status laporan, serta fasilitas sampel.
 
 ### Konfigurasi backend
 

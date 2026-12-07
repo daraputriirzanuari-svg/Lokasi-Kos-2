@@ -17,6 +17,8 @@ button { cursor: pointer; }
 @keyframes pin-pop { 0% { transform: scale(.8) translateY(3px); } 55% { transform: scale(1.2) translateY(-4px); } 100% { transform: scale(1.14) translateY(-2px); } }
 .landmark-icon { background: transparent; border: 0; }
 .landmark-icon span { display: grid; width: 29px; height: 29px; place-items: center; border: 1px solid #fff; border-radius: 9px; background: #fff; box-shadow: 0 2px 9px #18332d44; font-size: 15px; }
+.facility-icon { background: transparent; border: 0; }
+.facility-icon span { display: grid; width: 29px; height: 29px; place-items: center; border: 2px solid #fff; border-radius: 50%; background: var(--facility-color); box-shadow: 0 2px 9px #18332d55; font-size: 14px; }
 .leaflet-control-layers { border: 0 !important; border-radius: 12px !important; box-shadow: 0 2px 12px #18332d22 !important; }
 .leaflet-popup-content-wrapper { border-radius: 12px; }
 .map-zoom-controls { pointer-events: auto; }

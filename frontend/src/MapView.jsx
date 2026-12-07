@@ -9,6 +9,11 @@ import 'react-leaflet-cluster/dist/assets/MarkerCluster.Default.css';
 const CENTER = [-2.0625, 106.0755];
 const zoneColors = { TINGGI: '#29966f', SEDANG: '#e4a927', RENDAH: '#df5e5e' };
 const houseColors = { PUTRA: '#3b82f6', PUTRI: '#ec4899', CAMPUR: '#8b5cf6' };
+const facilityTypes = [
+  { value: 'WARUNG_MAKAN', label: 'Warung makan', emoji: '🍜', color: '#f97316' },
+  { value: 'LAUNDRY', label: 'Laundry', emoji: '🧺', color: '#0ea5e9' },
+  { value: 'MINIMARKET_ATM', label: 'Minimarket / ATM', emoji: '🏧', color: '#8b5cf6' }
+];
 const basemaps = {
   light: {
     name: 'Modern light',
@@ -91,17 +96,34 @@ const landmarkIcon = (emoji) => L.divIcon({
   iconAnchor: [17, 17]
 });
 
+const facilityIcon = (emoji, color) => L.divIcon({
+  className: 'facility-icon',
+  html: `<span style="--facility-color:${color}">${emoji}</span>`,
+  iconSize: [34, 34],
+  iconAnchor: [17, 17]
+});
+
 export default function MapView({
-  houses = [], zones = [], landmarks = [], selected, selectedId,
+  houses = [], zones = [], landmarks = [], facilities = [], selected, selectedId,
   route, onSelectHouse, onMapClick, className = '', height = '100%', detailOpen = false
 }) {
   const [basemap, setBasemap] = useState('light');
+  const [visibleFacilityTypes, setVisibleFacilityTypes] = useState(facilityTypes.map(({ value }) => value));
   const activeBasemap = basemaps[basemap];
   return (
     <MapContainer center={CENTER} zoom={15} scrollWheelZoom zoomControl={false} className={className} style={{ height, width: '100%' }}>
       <TileLayer key={basemap} attribution={activeBasemap.attribution} url={activeBasemap.url} />
       <BasemapSwitcher current={basemap} onChange={setBasemap} />
       <ZoomButtons detailOpen={detailOpen} />
+      {facilities.length > 0 && <div className="absolute right-3 top-[142px] z-[1000] rounded-xl border border-white/70 bg-white/90 p-2.5 shadow-lg backdrop-blur-xl md:right-5">
+        <p className="mb-1.5 text-[9px] font-extrabold uppercase tracking-wide text-slate-400">Layer fasilitas</p>
+        <div className="flex flex-col gap-1">
+          {facilityTypes.map((type) => <label key={type.value} className="flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-[10px] font-semibold text-slate-600">
+            <input type="checkbox" checked={visibleFacilityTypes.includes(type.value)} onChange={(event) => setVisibleFacilityTypes((current) => event.target.checked ? [...current, type.value] : current.filter((value) => value !== type.value))} className="accent-forest" />
+            <span>{type.emoji}</span>{type.label}
+          </label>)}
+        </div>
+      </div>}
       <LayersControl position="bottomright">
         <LayersControl.Overlay checked name="Zona keamanan">
           <>
@@ -165,7 +187,17 @@ export default function MapView({
           </>
         </LayersControl.Overlay>
       </LayersControl>
-      {route?.coordinates && <Polyline positions={route.coordinates.map(([lng, lat]) => [lat, lng])} pathOptions={{ className: 'route-dash-animated', color: '#23644f', weight: 5, dashArray: '9 10', lineCap: 'round' }} />}
+      {facilities.filter((facility) => visibleFacilityTypes.includes(facility.facility_type)).map((facility) => {
+        const coords = facility.location?.coordinates;
+        const type = facilityTypes.find(({ value }) => value === facility.facility_type);
+        if (!coords || !type) return null;
+        return <Marker key={facility.facility_id} position={[coords[1], coords[0]]} icon={facilityIcon(type.emoji, type.color)}>
+          <Popup><strong>{facility.facility_name}</strong><br />{type.label}</Popup>
+        </Marker>;
+      })}
+      {route?.coordinates && <Polyline positions={route.coordinates.map(([lng, lat]) => [lat, lng])} pathOptions={{ className: 'route-dash-animated', color: '#23644f', weight: 5, dashArray: '9 10', lineCap: 'round' }}>
+        <Popup><strong>{route.route_name || 'Rute akses ke Gerbang UBB'}</strong><br />{Math.round(Number(route.distance_meters) || 0)} m · ±{route.estimated_minutes || 0} menit<br />Kondisi jalan: {(route.road_condition || 'BAIK').replaceAll('_', ' ')}</Popup>
+      </Polyline>}
       {selected?.coordinates && <CircleMarker center={[selected.coordinates[1], selected.coordinates[0]]} radius={9} pathOptions={{ color: '#fff', weight: 3, fillColor: '#23644f', fillOpacity: 1 }} />}
       {selected?.coordinates && <Focus location={selected} />}
       <MapClick onClick={onMapClick} />

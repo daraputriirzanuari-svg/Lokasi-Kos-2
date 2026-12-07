@@ -31,6 +31,7 @@ function App() {
   const [houses, setHouses] = useState([]);
   const [zones, setZones] = useState([]);
   const [landmarks, setLandmarks] = useState([]);
+  const [facilities, setFacilities] = useState([]);
   const [filters, setFilters] = useState(defaultFilters);
   const [selectedId, setSelectedId] = useState(null);
   const [detail, setDetail] = useState(null);
@@ -57,10 +58,11 @@ function App() {
 
   const loadMapData = useCallback(async () => {
     try {
-      const [houseRes, zoneRes, landmarkRes] = await Promise.all([api.get('/houses'), api.get('/zones'), api.get('/landmarks')]);
+      const [houseRes, zoneRes, landmarkRes, facilityRes] = await Promise.all([api.get('/houses'), api.get('/zones'), api.get('/landmarks'), api.get('/facilities')]);
       setHouses(houseRes.data);
       setZones(zoneRes.data);
       setLandmarks(landmarkRes.data);
+      setFacilities(facilityRes.data);
     } catch (error) { flash(messageFromError(error)); }
   }, [flash]);
 
@@ -166,7 +168,7 @@ function App() {
     return <><AdminDashboard user={user} zones={zones} landmarks={landmarks} onBack={() => setPage('map')} onLogout={logout} flash={flash} reloadMap={loadMapData} /><Toast message={notice} /></>;
   }
 
-  const selectedRoute = detail?.routes?.[0]?.path;
+  const selectedRoute = detail?.routes?.[0];
   return (
     <div className="relative h-[100dvh] min-h-[620px] overflow-hidden bg-canvas">
       <header className="absolute inset-x-3 top-3 z-[800] flex h-[62px] items-center justify-between rounded-2xl border border-white/70 bg-white/80 px-3 shadow-card backdrop-blur-xl sm:inset-x-5 sm:px-5 md:inset-x-6">
@@ -187,7 +189,7 @@ function App() {
         </div>
       </header>
       <main className="absolute inset-0">
-        <MapView houses={visibleHouses} zones={zones} landmarks={landmarks} selected={houses.find((house) => house.house_id === selectedId)?.location || detail?.location} selectedId={selectedId} route={selectedRoute} detailOpen={Boolean(detail && !detailMinimized)} onSelectHouse={(id) => { setSelectedId(id); setDetailMinimized(false); }} />
+        <MapView houses={visibleHouses} zones={zones} landmarks={landmarks} facilities={facilities} selected={houses.find((house) => house.house_id === selectedId)?.location || detail?.location} selectedId={selectedId} route={selectedRoute} detailOpen={Boolean(detail && !detailMinimized)} onSelectHouse={(id) => { setSelectedId(id); setDetailMinimized(false); }} />
         <aside className={`house-list-scroll ${panelOpen ? 'translate-x-0 opacity-100' : '-translate-x-[110%] opacity-0 pointer-events-none'} absolute bottom-3 left-3 top-[132px] z-[700] flex ${panelWide ? 'w-[min(700px,calc(100%-24px))]' : 'w-[min(390px,calc(100%-24px))]'} flex-col overflow-x-hidden overflow-y-auto rounded-[26px] border border-white/70 bg-white/85 shadow-[0_22px_70px_rgba(24,51,45,.18)] backdrop-blur-2xl transition-all duration-300 md:bottom-4 md:left-5`}>
           <div className="shrink-0 border-b border-slate-100/80 px-5 pb-4 pt-5">
             <div className="flex items-center justify-between">
@@ -303,6 +305,9 @@ function HouseDetail({ house, user, isFavorite, onToggleFavorite, minimized, onT
   const [lighting, setLighting] = useState(4);
   const [comment, setComment] = useState('');
   const [sending, setSending] = useState(false);
+  const [securityReportOpen, setSecurityReportOpen] = useState(false);
+  const [securityReport, setSecurityReport] = useState({ title: '', description: '', urgency: 'SEDANG' });
+  const [sendingSecurityReport, setSendingSecurityReport] = useState(false);
   const route = house.routes?.[0];
   const [reports, setReports] = useState(house.reports || []);
   useEffect(() => setReports(house.reports || []), [house.house_id, house.reports]);
@@ -318,6 +323,21 @@ function HouseDetail({ house, user, isFavorite, onToggleFavorite, minimized, onT
     } catch (error) { flash(messageFromError(error)); }
     finally { setSending(false); }
   };
+  const submitSecurityReport = async (event) => {
+    event.preventDefault();
+    if (user?.role !== 'STUDENT') return flash('Masuk sebagai mahasiswa untuk mengirim laporan keamanan.');
+    setSendingSecurityReport(true);
+    try {
+      const { data } = await api.post('/security-reports', { house_id: house.house_id, ...securityReport });
+      flash(data.message);
+      setSecurityReport({ title: '', description: '', urgency: 'SEDANG' });
+      setSecurityReportOpen(false);
+    } catch (error) { flash(messageFromError(error)); }
+    finally { setSendingSecurityReport(false); }
+  };
+  const ownerNumber = String(house.owner_phone_number || '').replace(/\D/g, '');
+  const whatsappNumber = ownerNumber.startsWith('0') ? `62${ownerNumber.slice(1)}` : ownerNumber.startsWith('8') ? `62${ownerNumber}` : ownerNumber;
+  const whatsappMessage = encodeURIComponent(`Halo, saya tertarik dengan ${house.house_name}. Apakah kamar masih tersedia?`);
   if (minimized) {
     return (
       <section className="house-detail-panel absolute right-3 top-[84px] z-[650] flex w-[min(360px,calc(100%-24px))] items-center gap-3 rounded-2xl border border-white bg-white/95 p-3 shadow-[0_12px_42px_rgba(24,51,45,.2)] backdrop-blur-xl transition-all duration-300 sm:right-5">
@@ -342,16 +362,26 @@ function HouseDetail({ house, user, isFavorite, onToggleFavorite, minimized, onT
         <p className="mt-4 text-2xl font-extrabold text-forest">{money(house.price_per_month)} <span className="text-xs font-medium text-slate-400">/ bulan</span></p>
         <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
           <DetailFact icon={<BedDouble size={15} />} label="Kamar tersedia" value={`${house.available_rooms} / ${house.total_rooms}`} />
-          <DetailFact icon={<LocateFixed size={15} />} label="Jarak kampus" value={`${(Number(house.distance_meters) / 1000).toFixed(2)} km`} />
+          <DetailFact icon={<LocateFixed size={15} />} label="Jarak kampus" value={`${(Number(house.route_distance_meters ?? house.distance_meters) / 1000).toFixed(2)} km`} />
           <DetailFact icon={<Clock3 size={15} />} label="Jalan kaki" value={`±${house.walking_minutes} menit`} />
           <DetailFact icon={<Clock3 size={15} />} label="Motor" value={`±${house.motorcycle_minutes} menit`} />
           <DetailFact icon={<ShieldCheck size={15} />} label="Penerangan" value={house.lighting_condition || '—'} />
         </div>
         {house.facilities && <div className="mt-4"><h3 className="text-xs font-extrabold text-ink">Fasilitas</h3><p className="mt-1.5 text-xs leading-5 text-slate-500">{house.facilities}</p></div>}
-        {route && <div className="mt-4 flex items-center gap-3 rounded-xl bg-mint px-3.5 py-3"><span className="grid h-8 w-8 place-items-center rounded-lg bg-white text-forest"><ArrowDownRight size={17} /></span><div><p className="text-[11px] font-extrabold text-ink">{route.route_name}</p><p className="mt-0.5 flex items-center gap-1 text-[10px] text-slate-500"><Clock3 size={11} /> {Math.round(route.distance_meters)} m · ±{route.estimated_minutes} menit {route.route_type === 'KENDARAAN' ? 'berkendara' : 'berjalan kaki'}</p></div></div>}
+        {route && <div className="mt-4 flex items-center gap-3 rounded-xl bg-mint px-3.5 py-3"><span className="grid h-8 w-8 place-items-center rounded-lg bg-white text-forest"><ArrowDownRight size={17} /></span><div><p className="text-[11px] font-extrabold text-ink">{route.route_name}</p><p className="mt-0.5 flex items-center gap-1 text-[10px] text-slate-500"><Clock3 size={11} /> {Math.round(route.distance_meters)} m · ±{route.estimated_minutes} menit {route.route_type === 'KENDARAAN' ? 'berkendara' : 'berjalan kaki'} · Jalan {({ BAIK: 'baik', SEDANG: 'sedang', PERLU_PERHATIAN: 'perlu perhatian' })[route.road_condition] || 'belum diketahui'}</p></div></div>}
         <div className="mt-4 space-y-2">
           <button onClick={onBook} className="flex w-full items-center justify-center gap-2 rounded-xl bg-forest py-3 text-xs font-extrabold text-white shadow-sm transition-all duration-300 hover:bg-ink hover:shadow-lg"><MessageCircle size={15} /> Ajukan Survey / Booking Kamar</button>
+          {whatsappNumber && <a href={`https://wa.me/${whatsappNumber}?text=${whatsappMessage}`} target="_blank" rel="noreferrer" className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3 text-xs font-extrabold text-white transition-all duration-300 hover:bg-emerald-700"><MessageCircle size={15} /> Tanya Pemilik via WhatsApp</a>}
           <a href={`mailto:${import.meta.env.VITE_ADMIN_SUPPORT_EMAIL || 'admin@ubb.test'}?subject=${encodeURIComponent(`Bantuan WebGIS - ${house.house_name}`)}&body=${encodeURIComponent(`Halo Admin, saya ingin berkonsultasi tentang ${house.house_name}.`)}`} className="flex w-full items-center justify-center gap-2 rounded-xl border border-forest/15 bg-white py-2.5 text-[11px] font-bold text-forest transition-all duration-300 hover:bg-mint"><Mail size={14} /> Hubungi Pusat Bantuan Admin</a>
+        </div>
+        <div className="mt-4">
+          <button type="button" onClick={() => user?.role === 'STUDENT' ? setSecurityReportOpen((open) => !open) : flash('Masuk sebagai mahasiswa untuk melaporkan kondisi keamanan.')} aria-expanded={securityReportOpen} className="w-full rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-left text-[10px] font-extrabold text-amber-800 hover:bg-amber-100">Laporkan Kondisi Keamanan / Penerangan Jalan</button>
+          {securityReportOpen && <form onSubmit={submitSecurityReport} className="mt-2 space-y-2 rounded-xl border border-amber-100 bg-white p-3">
+            <label className="block text-[10px] font-bold text-slate-600">Judul laporan<input required maxLength="150" value={securityReport.title} onChange={(event) => setSecurityReport((current) => ({ ...current, title: event.target.value }))} placeholder="Contoh: Lampu jalan mati" className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs outline-none focus:border-forest" /></label>
+            <label className="block text-[10px] font-bold text-slate-600">Kondisi lingkungan sekitar<textarea required maxLength="2000" rows="3" value={securityReport.description} onChange={(event) => setSecurityReport((current) => ({ ...current, description: event.target.value }))} placeholder="Jelaskan lokasi dan kondisi yang terlihat..." className="mt-1 w-full resize-y rounded-lg border border-slate-200 px-2.5 py-2 text-xs outline-none focus:border-forest" /></label>
+            <label className="block text-[10px] font-bold text-slate-600">Tingkat urgensi<select value={securityReport.urgency} onChange={(event) => setSecurityReport((current) => ({ ...current, urgency: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs"><option value="RENDAH">Rendah</option><option value="SEDANG">Sedang</option><option value="TINGGI">Tinggi</option></select></label>
+            <button disabled={sendingSecurityReport} className="w-full rounded-lg bg-forest py-2.5 text-[11px] font-bold text-white disabled:opacity-50">{sendingSecurityReport ? 'Mengirim...' : 'Kirim laporan keamanan'}</button>
+          </form>}
         </div>
         <div className="mt-5 rounded-2xl border border-slate-100 bg-slate-50/80 p-3.5">
           <div className="flex items-center justify-between"><h3 className="text-xs font-extrabold text-ink">Fasilitas terdekat</h3><span className="text-[9px] font-bold uppercase tracking-wide text-slate-400">Radius langsung</span></div>
@@ -420,7 +450,7 @@ function CompareModal({ houses, onClose }) {
     ['Kategori', (house) => categoryLabel[house.category]],
     ['Zona keamanan', (house) => house.zone_name || 'Belum dipetakan'],
     ['Tingkat keamanan', (house) => securityLabel[house.security_level] || 'Belum dipetakan'],
-    ['Jarak ke kampus', (house) => `${(Number(house.distance_meters) / 1000).toFixed(2)} km`],
+    ['Jarak ke UBB', (house) => `${(Number(house.route_distance_meters ?? house.distance_meters) / 1000).toFixed(2)} km`],
     ['Kamar tersedia', (house) => `${house.available_rooms} dari ${house.total_rooms}`],
     ['Fasilitas', (house) => house.facilities || '—']
   ];
@@ -618,6 +648,7 @@ function AdminDashboard({ user, zones, landmarks, onBack, onLogout, flash, reloa
   const [stats, setStats] = useState(null);
   const [houses, setHouses] = useState([]);
   const [bookings, setBookings] = useState([]);
+  const [securityReports, setSecurityReports] = useState([]);
   const [bookingReplies, setBookingReplies] = useState({});
   const [tab, setTab] = useState('verification');
   const [drawing, setDrawing] = useState('');
@@ -627,8 +658,8 @@ function AdminDashboard({ user, zones, landmarks, onBack, onLogout, flash, reloa
   const [landmarkForm, setLandmarkForm] = useState({ landmark_name: '', landmark_type: 'POS_KEAMANAN' });
   const refresh = useCallback(async () => {
     try {
-      const [statsRes, houseRes, bookingRes] = await Promise.all([api.get('/admin/stats'), api.get('/admin/houses'), api.get('/admin/bookings')]);
-      setStats(statsRes.data); setHouses(houseRes.data); setBookings(bookingRes.data);
+      const [statsRes, houseRes, bookingRes, securityReportRes] = await Promise.all([api.get('/admin/stats'), api.get('/admin/houses'), api.get('/admin/bookings'), api.get('/admin/security-reports')]);
+      setStats(statsRes.data); setHouses(houseRes.data); setBookings(bookingRes.data); setSecurityReports(securityReportRes.data);
     } catch (error) { flash(messageFromError(error)); }
   }, [flash]);
   useEffect(() => { refresh(); }, [refresh]);
@@ -645,6 +676,13 @@ function AdminDashboard({ user, zones, landmarks, onBack, onLogout, flash, reloa
       await api.patch(`/admin/bookings/${id}`, payload);
       setBookingReplies((current) => ({ ...current, [id]: '' }));
       flash(status === 'DISETUJUI' ? 'Jadwal disetujui dan balasan dikirim.' : status === 'DITOLAK' ? 'Pengajuan ditolak dan alasan dikirim.' : 'Balasan berhasil dikirim kepada mahasiswa.');
+      await refresh();
+    } catch (error) { flash(messageFromError(error)); }
+  };
+  const updateSecurityReport = async (id, status) => {
+    try {
+      const { data } = await api.patch(`/admin/security-reports/${id}`, { status });
+      flash(data.message);
       await refresh();
     } catch (error) { flash(messageFromError(error)); }
   };
@@ -685,9 +723,17 @@ function AdminDashboard({ user, zones, landmarks, onBack, onLogout, flash, reloa
         <div><p className="text-[10px] font-extrabold uppercase tracking-[.16em] text-forest">Pusat pengelolaan</p><h2 className="mt-1 text-2xl font-extrabold tracking-tight text-ink">Ringkasan WebGIS</h2></div>
         <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-5"><StatCard icon={<Building2 size={17} />} label="Jumlah kos disetujui" value={stats?.approved_houses ?? '—'} /><StatCard icon={<BedDouble size={17} />} label="Kamar tersedia" value={stats?.available_rooms ?? '—'} /><StatCard icon={<Shield size={17} />} label="Zona keamanan" value={zones.length} /><StatCard icon={<MessageCircle size={17} />} label="Laporan keamanan" value={stats?.report_count ?? '—'} /><StatCard icon={<Mail size={17} />} label="Pengajuan survey masuk" value={stats?.pending_bookings ?? '—'} /></div>
         {stats && <div className="mt-3 grid gap-3 sm:grid-cols-2"><div className="rounded-2xl border border-slate-100 bg-white p-4"><p className="mb-2 text-[10px] font-extrabold uppercase tracking-wide text-slate-400">Sebaran kos per zona</p>{stats.zones.map((zone) => <div key={zone.zone_id} className="flex items-center justify-between border-t border-slate-100 py-2 text-[10px]"><span className="truncate pr-3 text-slate-600">{zone.zone_name} <b className="text-forest">{zone.security_level}</b></span><b className="text-ink">{zone.house_count}</b></div>)}</div><div className="rounded-2xl border border-slate-100 bg-white p-4"><p className="mb-2 text-[10px] font-extrabold uppercase tracking-wide text-slate-400">Rasio kategori kos</p>{['PUTRA', 'PUTRI', 'CAMPUR'].map((category) => { const count = Number(stats.categories.find((entry) => entry.category === category)?.house_count || 0); const total = Number(stats.approved_houses || 0); return <div key={category} className="border-t border-slate-100 py-2"><div className="flex justify-between text-[10px]"><span className="text-slate-600">{categoryLabel[category]}</span><b className="text-ink">{count} <span className="font-normal text-slate-400">{total ? `${Math.round(count / total * 100)}%` : '0%'}</span></b></div><div className="mt-1 h-1.5 rounded-full bg-slate-100"><div className="h-full rounded-full bg-forest" style={{ width: `${total ? count / total * 100 : 0}%` }} /></div></div>; })}</div></div>}
-        <div className="mt-5 flex gap-2 overflow-x-auto border-b border-slate-200"><TabButton selected={tab === 'verification'} onClick={() => setTab('verification')}>Verifikasi kos baru <span className="ml-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] text-amber-700">{houses.filter((h) => h.verification_status === 'PENDING').length}</span></TabButton><TabButton selected={tab === 'bookings'} onClick={() => setTab('bookings')}>Survey / booking <span className="ml-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] text-amber-700">{bookings.filter((booking) => booking.status === 'MENUNGGU_ADMIN').length}</span></TabButton><TabButton selected={tab === 'zones'} onClick={() => setTab('zones')}>Zona keamanan</TabButton><TabButton selected={tab === 'landmarks'} onClick={() => setTab('landmarks')}>Landmark</TabButton></div>
+        <div className="mt-5 flex gap-2 overflow-x-auto border-b border-slate-200"><TabButton selected={tab === 'verification'} onClick={() => setTab('verification')}>Verifikasi kos baru <span className="ml-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] text-amber-700">{houses.filter((h) => h.verification_status === 'PENDING').length}</span></TabButton><TabButton selected={tab === 'bookings'} onClick={() => setTab('bookings')}>Survey / booking <span className="ml-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] text-amber-700">{bookings.filter((booking) => booking.status === 'MENUNGGU_ADMIN').length}</span></TabButton><TabButton selected={tab === 'security-reports'} onClick={() => setTab('security-reports')}>Laporan Keamanan <span className="ml-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] text-amber-700">{securityReports.filter((report) => report.status === 'DIPROSES').length}</span></TabButton><TabButton selected={tab === 'zones'} onClick={() => setTab('zones')}>Zona keamanan</TabButton><TabButton selected={tab === 'landmarks'} onClick={() => setTab('landmarks')}>Landmark</TabButton></div>
         {tab === 'verification' && <div className="mt-4 space-y-3">{houses.length ? houses.map((house) => <div key={house.house_id} className="flex flex-col gap-3 rounded-2xl border border-slate-100 bg-white p-4 sm:flex-row sm:items-center"><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="text-sm font-extrabold text-ink">{house.house_name}</h3><StatusBadge status={house.verification_status} /></div><p className="mt-1 text-xs text-slate-500">{house.owner_name} · {house.address}</p><p className="mt-1 text-[10px] text-slate-400">{categoryLabel[house.category]} · {money(house.price_per_month)} · Zona {house.security_level || 'belum terpetakan'}</p></div>{house.verification_status === 'PENDING' && <div className="flex gap-2"><button onClick={() => verify(house.house_id, 'REJECTED')} className="rounded-lg border border-rose-200 px-3 py-2 text-[10px] font-bold text-rose-600 hover:bg-rose-50">Tolak</button><button onClick={() => verify(house.house_id, 'APPROVED')} className="flex items-center gap-1.5 rounded-lg bg-forest px-3 py-2 text-[10px] font-bold text-white"><Check size={13} /> Setujui</button></div>}</div>) : <EmptyState text="Belum ada pengajuan kos." />}</div>}
         {tab === 'bookings' && <div className="mt-4 space-y-3">{bookings.length ? bookings.map((booking) => <article key={booking.booking_id} className="flex flex-col gap-4 rounded-2xl border border-slate-100 bg-white p-4"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="text-sm font-extrabold text-ink">{booking.house_name}</h3><BookingStatus status={booking.status} /></div><p className="mt-1 text-xs text-slate-500">{booking.student_name} · {booking.student_email}{booking.student_phone ? ` · ${booking.student_phone}` : ''}</p><p className="mt-1 text-[10px] font-semibold text-forest">Jadwal survey: {new Date(`${booking.survey_date}T00:00:00`).toLocaleDateString('id-ID', { dateStyle: 'long' })}</p>{booking.notes && <p className="mt-2 rounded-lg bg-slate-50 p-2.5 text-[10px] leading-5 text-slate-500">{booking.notes}</p>}{booking.admin_reply && <p className="mt-2 rounded-lg border border-forest/10 bg-mint/60 p-2.5 text-[10px] leading-5 text-forest"><b>Balasan terakhir:</b> {booking.admin_reply}</p>}</div><div className="space-y-2 border-t border-slate-100 pt-3"><label className="block text-[10px] font-bold text-slate-600">Pesan Balasan untuk Mahasiswa<textarea value={bookingReplies[booking.booking_id] ?? ''} onChange={(event) => setBookingReplies((current) => ({ ...current, [booking.booking_id]: event.target.value }))} maxLength={2000} rows="2" placeholder="Jadwal survey disetujui, silakan datang pukul 15.00 WIB dan temui penjaga kos di lokasi" className="mt-1.5 w-full resize-y rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-normal outline-none transition focus:border-forest focus:ring-2 focus:ring-forest/10" /></label><div className="flex flex-wrap gap-2">{booking.status === 'MENUNGGU_ADMIN' ? <><button onClick={() => processBooking(booking.booking_id, 'DITOLAK')} className="rounded-lg border border-rose-200 px-3 py-2 text-[10px] font-bold text-rose-600 transition hover:bg-rose-50">Tolak &amp; Kirim Alasan</button><button onClick={() => processBooking(booking.booking_id, 'DISETUJUI')} className="flex items-center gap-1.5 rounded-lg bg-forest px-3 py-2 text-[10px] font-bold text-white transition hover:bg-ink"><Check size={13} /> Setujui &amp; Kirim Balasan</button></> : <button onClick={() => processBooking(booking.booking_id)} className="flex items-center gap-1.5 rounded-lg bg-forest px-3 py-2 text-[10px] font-bold text-white transition hover:bg-ink"><MessageCircle size={13} /> Kirim balasan terbaru</button>}</div></div></article>) : <EmptyState text="Belum ada pengajuan survey / booking." />}</div>}
+        {tab === 'security-reports' && <div className="mt-4 space-y-3">{securityReports.length ? securityReports.map((report) => <article key={report.report_id} className="rounded-2xl border border-slate-100 bg-white p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="text-sm font-extrabold text-ink">{report.report_title}</h3><span className={`rounded-full px-2 py-1 text-[9px] font-extrabold ${report.urgency === 'TINGGI' ? 'bg-rose-50 text-rose-700' : report.urgency === 'SEDANG' ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-600'}`}>Urgensi {report.urgency}</span><BookingStatus status={report.status} /></div>
+              <p className="mt-1 text-xs text-slate-500">{report.house_name} · {report.student_name} ({report.student_email})</p><p className="mt-2 whitespace-pre-wrap rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-600">{report.report_description}</p><p className="mt-2 text-[10px] text-slate-400">{new Date(report.report_date).toLocaleString('id-ID')}</p>
+            </div>
+            <div className="flex shrink-0 gap-2"><button disabled={report.status === 'DIPROSES'} onClick={() => updateSecurityReport(report.report_id, 'DIPROSES')} className="rounded-lg border border-amber-200 px-3 py-2 text-[10px] font-bold text-amber-700 disabled:opacity-40">Diproses</button><button disabled={report.status === 'SELESAI'} onClick={() => updateSecurityReport(report.report_id, 'SELESAI')} className="rounded-lg bg-forest px-3 py-2 text-[10px] font-bold text-white disabled:opacity-40">Selesai</button></div>
+          </div>
+        </article>) : <EmptyState text="Belum ada laporan keamanan dari mahasiswa." />}</div>}
         {tab === 'zones' && <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(310px,.7fr)_1.3fr]">
           <div className="space-y-3">
             <div className="rounded-2xl border border-slate-100 bg-white p-4"><h3 className="text-sm font-extrabold text-ink">Tambah zona keamanan</h3><p className="mt-1 text-[10px] text-slate-400">Klik minimal tiga titik pada peta untuk menggambar batas polygon.</p>
@@ -752,8 +798,8 @@ function MyBookingsModal({ bookings, loading, onClose, onRefresh }) {
   );
 }
 function BookingStatus({ status }) {
-  const classes = status === 'DISETUJUI' ? 'bg-emerald-50 text-emerald-700' : status === 'DITOLAK' ? 'bg-rose-50 text-rose-600' : 'bg-amber-50 text-amber-700';
-  const label = status === 'MENUNGGU_ADMIN' ? 'MENUNGGU ADMIN' : status;
+  const classes = ['DISETUJUI', 'SELESAI'].includes(status) ? 'bg-emerald-50 text-emerald-700' : status === 'DITOLAK' ? 'bg-rose-50 text-rose-600' : 'bg-amber-50 text-amber-700';
+  const label = ({ MENUNGGU_ADMIN: 'MENUNGGU ADMIN', DIPROSES: 'DIPROSES', SELESAI: 'SELESAI' })[status] || status;
   return <span className={`rounded-full px-2 py-1 text-[9px] font-extrabold ${classes}`}>{label}</span>;
 }
 function EmptyState({ text }) {
