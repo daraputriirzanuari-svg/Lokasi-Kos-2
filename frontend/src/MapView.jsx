@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CircleMarker, LayersControl, MapContainer, Marker, Polygon, Polyline, Popup, TileLayer, Tooltip, useMap, useMapEvents } from 'react-leaflet';
 import MarkerClusterGroup from 'react-leaflet-cluster';
 import { Layers2, Map as MapIcon, Minus, Plus, Satellite } from 'lucide-react';
@@ -40,15 +40,29 @@ function MapClick({ onClick }) {
   return null;
 }
 
-function Focus({ location }) {
+function Focus({ location, selectedId, markerRefs, focusRequest }) {
   const map = useMap();
   const longitude = location?.coordinates?.[0];
   const latitude = location?.coordinates?.[1];
   useEffect(() => {
     if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
-      map.flyTo([latitude, longitude], 17, { duration: 1.2 });
+      const target = L.latLng(latitude, longitude);
+      const selectedMarker = markerRefs.current.get(selectedId);
+      markerRefs.current.forEach((marker, id) => {
+        if (id !== selectedId) marker.closePopup();
+      });
+      map.closePopup();
+      const openPopup = () => selectedMarker?.openPopup();
+      if (map.getZoom() !== 19 || !map.getCenter().equals(target)) {
+        map.once('moveend', openPopup);
+        map.flyTo(target, 19, { duration: 1.2 });
+      } else {
+        openPopup();
+      }
+    } else {
+      markerRefs.current.forEach((marker) => marker.closePopup());
     }
-  }, [latitude, longitude, map]);
+  }, [latitude, longitude, map, markerRefs, selectedId, focusRequest]);
   return null;
 }
 
@@ -105,14 +119,15 @@ const facilityIcon = (emoji, color) => L.divIcon({
 
 export default function MapView({
   houses = [], zones = [], landmarks = [], facilities = [], selected, selectedId,
-  route, onSelectHouse, onMapClick, className = '', height = '100%', detailOpen = false
+  route, onSelectHouse, onMapClick, className = '', height = '100%', detailOpen = false, focusRequest = 0
 }) {
   const [basemap, setBasemap] = useState('light');
   const [visibleFacilityTypes, setVisibleFacilityTypes] = useState(facilityTypes.map(({ value }) => value));
+  const houseMarkerRefs = useRef(new Map());
   const activeBasemap = basemaps[basemap];
   return (
-    <MapContainer center={CENTER} zoom={15} scrollWheelZoom zoomControl={false} className={className} style={{ height, width: '100%' }}>
-      <TileLayer key={basemap} attribution={activeBasemap.attribution} url={activeBasemap.url} />
+    <MapContainer center={CENTER} zoom={15} maxZoom={22} scrollWheelZoom zoomControl={false} className={className} style={{ height, width: '100%' }}>
+      <TileLayer key={basemap} attribution={activeBasemap.attribution} url={activeBasemap.url} maxZoom={22} maxNativeZoom={19} />
       <BasemapSwitcher current={basemap} onChange={setBasemap} />
       <ZoomButtons detailOpen={detailOpen} />
       {facilities.length > 0 && <div className="absolute right-3 top-[142px] z-[1000] rounded-xl border border-white/70 bg-white/90 p-2.5 shadow-lg backdrop-blur-xl md:right-5">
@@ -161,6 +176,10 @@ export default function MapView({
                     iconSize: [38, 38],
                     iconAnchor: [19, 19]
                   })}
+                  ref={(marker) => {
+                    if (marker) houseMarkerRefs.current.set(house.house_id, marker);
+                    else houseMarkerRefs.current.delete(house.house_id);
+                  }}
                   eventHandlers={{ click: () => onSelectHouse?.(house.house_id) }}
                 >
                   <Tooltip direction="top" offset={[0, -15]}>{house.house_name}</Tooltip>
@@ -196,10 +215,16 @@ export default function MapView({
         </Marker>;
       })}
       {route?.coordinates && <Polyline positions={route.coordinates.map(([lng, lat]) => [lat, lng])} pathOptions={{ className: 'route-dash-animated', color: '#23644f', weight: 5, dashArray: '9 10', lineCap: 'round' }}>
-        <Popup><strong>{route.route_name || 'Rute akses ke Gerbang UBB'}</strong><br />{Math.round(Number(route.distance_meters) || 0)} m · ±{route.estimated_minutes || 0} menit<br />Kondisi jalan: {(route.road_condition || 'BAIK').replaceAll('_', ' ')}</Popup>
+        <Popup><strong>{route.route_name || 'Rute ke Gerbang Utama UBB'}</strong><br />{Math.round(Number(route.distance_meters) || 0)} m · {(Number(route.distance_meters || 0) / 1000).toFixed(2)} km<br />Jalan kaki ±{route.walking_minutes ?? route.estimated_minutes ?? '—'} menit · Motor ±{route.motorcycle_minutes ?? '—'} menit<br />Kondisi jalan: {route.isEstimated ? 'rute jalan belum dipetakan' : (route.road_condition || 'belum tercatat').replaceAll('_', ' ')}</Popup>
+        {route.showInfo && <Tooltip permanent direction="center" opacity={0.96} className="route-info-tooltip">
+          <strong>Gerbang Utama UBB</strong><br />
+          Jarak {Math.round(Number(route.distance_meters) || 0)} m · {(Number(route.distance_meters || 0) / 1000).toFixed(2)} km<br />
+          Jalan kaki ±{route.walking_minutes ?? route.estimated_minutes ?? '—'} menit · Motor ±{route.motorcycle_minutes ?? '—'} menit
+          {route.isEstimated && <><br />Garis estimasi langsung · rute jalan belum dipetakan</>}
+        </Tooltip>}
       </Polyline>}
       {selected?.coordinates && <CircleMarker center={[selected.coordinates[1], selected.coordinates[0]]} radius={9} pathOptions={{ color: '#fff', weight: 3, fillColor: '#23644f', fillOpacity: 1 }} />}
-      {selected?.coordinates && <Focus location={selected} />}
+      <Focus location={selected} selectedId={selectedId} markerRefs={houseMarkerRefs} focusRequest={focusRequest} />
       <MapClick onClick={onMapClick} />
     </MapContainer>
   );

@@ -39,6 +39,7 @@ function App() {
   const [facilities, setFacilities] = useState([]);
   const [filters, setFilters] = useState(defaultFilters);
   const [selectedId, setSelectedId] = useState(null);
+  const [mapFocusRequest, setMapFocusRequest] = useState(0);
   const [detail, setDetail] = useState(null);
   const [authMode, setAuthMode] = useState('login');
   const [notice, setNotice] = useState('');
@@ -173,7 +174,23 @@ function App() {
     return <><AdminDashboard user={user} zones={zones} landmarks={landmarks} onBack={() => setPage('map')} onLogout={logout} flash={flash} reloadMap={loadMapData} /><Toast message={notice} /></>;
   }
 
-  const selectedRoute = detail?.routes?.[0];
+  const selectedDetail = detail?.house_id === selectedId ? detail : null;
+  const selectedHouse = houses.find((house) => house.house_id === selectedId) || selectedDetail;
+  const selectedLocation = selectedHouse?.location || selectedDetail?.location;
+  const savedRoute = selectedDetail?.routes?.[0];
+  const routeCoordinates = savedRoute?.path?.coordinates || (selectedLocation?.coordinates
+    ? [selectedLocation.coordinates, [106.0755, -2.0625]]
+    : null);
+  const selectedRoute = routeCoordinates ? {
+    ...savedRoute,
+    coordinates: routeCoordinates,
+    distance_meters: savedRoute?.distance_meters ?? selectedHouse?.route_distance_meters ?? selectedHouse?.distance_meters,
+    walking_minutes: selectedDetail?.walking_minutes ?? selectedHouse?.walking_minutes,
+    motorcycle_minutes: selectedDetail?.motorcycle_minutes ?? selectedHouse?.motorcycle_minutes,
+    route_name: savedRoute?.route_name || 'Arah ke Gerbang Utama UBB',
+    showInfo: true,
+    isEstimated: !savedRoute
+  } : null;
   return (
     <div className="relative h-[100dvh] min-h-[620px] overflow-hidden bg-canvas">
       <header className="absolute inset-x-3 top-3 z-[800] flex h-[62px] items-center justify-between rounded-2xl border border-white/70 bg-white/80 px-3 shadow-card backdrop-blur-xl sm:inset-x-5 sm:px-5 md:inset-x-6">
@@ -194,7 +211,7 @@ function App() {
         </div>
       </header>
       <main className="absolute inset-0">
-        <MapView houses={visibleHouses} zones={zones} landmarks={landmarks} facilities={facilities} selected={houses.find((house) => house.house_id === selectedId)?.location || detail?.location} selectedId={selectedId} route={selectedRoute} detailOpen={Boolean(detail && !detailMinimized)} onSelectHouse={(id) => { setSelectedId(id); setDetailMinimized(false); }} />
+        <MapView houses={visibleHouses} zones={zones} landmarks={landmarks} facilities={facilities} selected={selectedLocation} selectedId={selectedId} route={selectedRoute} focusRequest={mapFocusRequest} detailOpen={Boolean(selectedDetail && !detailMinimized)} onSelectHouse={(id) => { setSelectedId(id); setMapFocusRequest((request) => request + 1); setDetailMinimized(false); }} />
         <aside className={`house-list-scroll ${panelOpen ? 'translate-x-0 opacity-100' : '-translate-x-[110%] opacity-0 pointer-events-none'} absolute bottom-3 left-3 top-[132px] z-[700] flex ${panelWide ? 'w-[min(700px,calc(100%-24px))]' : 'w-[min(390px,calc(100%-24px))]'} flex-col overflow-x-hidden overflow-y-auto rounded-[26px] border border-white/70 bg-white/85 shadow-[0_22px_70px_rgba(24,51,45,.18)] backdrop-blur-2xl transition-all duration-300 md:bottom-4 md:left-5`}>
           <div className="shrink-0 border-b border-slate-100/80 px-5 pb-4 pt-5">
             <div className="flex items-center justify-between">
@@ -247,7 +264,7 @@ function App() {
             <button onClick={() => setFilters(defaultFilters)} className="text-[11px] font-semibold text-forest hover:underline">Atur ulang filter</button>
           </div>
           <div className={`shrink-0 px-4 pb-5 ${panelWide ? 'grid auto-rows-max grid-cols-1 content-start gap-3 md:grid-cols-2' : 'space-y-3'}`}>
-            {visibleHouses.length ? visibleHouses.map((house) => <HouseCard key={house.house_id} house={house} selected={selectedId === house.house_id} compareSelected={compareIds.includes(house.house_id)} isFavorite={favoriteIds.includes(house.house_id)} onFavorite={() => toggleFavorite(house)} onCompare={() => toggleCompare(house)} onClick={() => { setSelectedId(house.house_id); setDetailMinimized(false); if (window.innerWidth < 768) setPanelOpen(false); }} />) :
+            {visibleHouses.length ? visibleHouses.map((house) => <HouseCard key={house.house_id} house={house} selected={selectedId === house.house_id} compareSelected={compareIds.includes(house.house_id)} isFavorite={favoriteIds.includes(house.house_id)} onFavorite={() => toggleFavorite(house)} onCompare={() => toggleCompare(house)} onClick={() => { setSelectedId(house.house_id); setMapFocusRequest((request) => request + 1); setDetailMinimized(false); if (window.innerWidth < 768) setPanelOpen(false); }} />) :
               <div className="rounded-2xl border border-dashed border-slate-200 px-5 py-12 text-center"><Search size={25} className="mx-auto text-slate-300" /><p className="mt-3 text-sm font-bold text-slate-600">{favoritesOnly ? 'Belum ada kos favorit' : 'Belum ada kos yang cocok'}</p><p className="mt-1 text-xs text-slate-400">{favoritesOnly ? 'Simpan kos dengan ikon hati untuk melihatnya di sini.' : 'Coba sesuaikan filter pencarian Anda.'}</p></div>}
           </div>
         </aside>

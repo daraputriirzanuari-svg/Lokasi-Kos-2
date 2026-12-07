@@ -28,6 +28,7 @@ button { cursor: pointer; }
 .house-list-scroll::-webkit-scrollbar-thumb { border-radius: 999px; background: #b7c9c1; }
 .house-list-thumbnail { flex: 0 0 80px; width: 80px; height: 80px; }
 .route-dash-animated { animation: route-flow 1.15s linear infinite; }
+.route-info-tooltip { border: 1px solid #23644f; border-radius: 12px; background: rgba(255,255,255,.96); color: #18332d; font-size: 10px; font-weight: 600; line-height: 1.5; padding: 7px 9px; box-shadow: 0 4px 16px #18332d33; }
 @keyframes route-flow { to { stroke-dashoffset: -38; } }
 .modal-backdrop { background: rgba(15, 33, 29, .42); backdrop-filter: blur(7px); animation: backdrop-in 180ms ease-out; }
 @keyframes backdrop-in { from { opacity: 0; } to { opacity: 1; } }
