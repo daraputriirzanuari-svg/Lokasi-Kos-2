@@ -251,12 +251,12 @@ function App() {
           <p className="mb-2 text-[9px] font-extrabold uppercase tracking-widest text-slate-400">Kategori kos</p>
           <Legend color="#3b82f6" label="Putra" /><Legend color="#ec4899" label="Putri" /><Legend color="#8b5cf6" label="Campur" />
         </div>
-        {compareIds.length > 0 && <div className="absolute bottom-5 left-1/2 z-[700] flex -translate-x-1/2 items-center gap-3 rounded-2xl border border-white/60 bg-ink/90 px-4 py-3 text-white shadow-card backdrop-blur-xl">
-          <GitCompareArrows size={17} /><span className="whitespace-nowrap text-xs font-bold">{compareIds.length} kos dipilih</span>
-          <button onClick={() => setShowCompare(true)} disabled={compareIds.length < 2} className="rounded-xl bg-white px-3 py-2 text-[10px] font-extrabold text-forest transition-all duration-300 hover:bg-mint disabled:opacity-40">Bandingkan</button>
+        {compareIds.length >= 2 && <div className="absolute bottom-5 left-1/2 z-[700] flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-2 rounded-2xl border border-white/70 bg-forest px-3 py-3 text-white shadow-[0_12px_35px_rgba(24,51,45,.35)] backdrop-blur-xl sm:gap-3 sm:px-4">
+          <GitCompareArrows size={18} className="shrink-0" />
+          <button onClick={() => setShowCompare(true)} className="whitespace-nowrap rounded-xl bg-amber-300 px-3 py-2.5 text-[10px] font-extrabold text-ink shadow-sm transition-all duration-300 hover:bg-amber-200 sm:px-4 sm:text-xs">Bandingkan Sekarang ({compareIds.length} Kos)</button>
           <button aria-label="Kosongkan pilihan banding" onClick={() => setCompareIds([])} className="text-white/70 hover:text-white"><X size={15} /></button>
         </div>}
-        {detail && <HouseDetail house={detail} user={user} minimized={detailMinimized} onToggleMinimize={() => setDetailMinimized((minimized) => !minimized)} isFavorite={favoriteIds.includes(detail.house_id)} onToggleFavorite={() => toggleFavorite(detail)} onClose={() => { setSelectedId(null); setDetailMinimized(false); }} onBook={() => setBookingHouse(detail)} flash={flash} />}
+        {detail && <HouseDetail house={detail} user={user} minimized={detailMinimized} onToggleMinimize={() => setDetailMinimized((minimized) => !minimized)} isFavorite={favoriteIds.includes(detail.house_id)} onToggleFavorite={() => toggleFavorite(detail)} compareSelected={compareIds.includes(detail.house_id)} onToggleCompare={() => toggleCompare(detail)} onClose={() => { setSelectedId(null); setDetailMinimized(false); }} onBook={() => setBookingHouse(detail)} flash={flash} />}
       </main>
       {bookingHouse && <BookingModal house={bookingHouse} user={user} onClose={() => setBookingHouse(null)} flash={flash} onCreated={() => loadMyBookings()} />}
       {showCompare && <CompareModal houses={compareHouses} onClose={() => setShowCompare(false)} />}
@@ -290,7 +290,7 @@ function HouseCard({ house, selected, compareSelected, isFavorite, onFavorite, o
       </button>
       <div className="flex shrink-0 flex-col gap-1">
         <button type="button" onClick={onFavorite} aria-label={`${isFavorite ? 'Hapus dari' : 'Simpan ke'} favorit ${house.house_name}`} title={isFavorite ? 'Hapus dari favorit' : 'Simpan ke favorit'} className={`grid h-7 w-7 place-items-center rounded-lg border transition-all duration-300 ${isFavorite ? 'border-rose-200 bg-rose-50 text-rose-600' : 'border-slate-100 bg-white text-slate-500 hover:bg-rose-50 hover:text-rose-600'}`}><Heart size={13} fill={isFavorite ? 'currentColor' : 'none'} /></button>
-        <button type="button" onClick={onCompare} aria-label={`${compareSelected ? 'Hapus dari' : 'Tambah ke'} perbandingan ${house.house_name}`} title={compareSelected ? 'Hapus dari perbandingan' : 'Bandingkan kos'} className={`grid h-7 w-7 place-items-center rounded-lg border transition-all duration-300 ${compareSelected ? 'border-forest bg-forest text-white' : 'border-slate-100 bg-white text-slate-500 hover:bg-mint hover:text-forest'}`}><GitCompareArrows size={13} /></button>
+        <button type="button" onClick={onCompare} aria-pressed={compareSelected} aria-label={`${compareSelected ? 'Hapus dari' : 'Tambah ke'} perbandingan ${house.house_name}`} title={compareSelected ? 'Hapus dari perbandingan' : 'Bandingkan kos'} className={`flex h-7 items-center justify-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[8px] font-extrabold transition-all duration-300 ${compareSelected ? 'border-forest bg-forest text-white' : 'border-slate-200 bg-white text-forest hover:bg-mint'}`}><GitCompareArrows size={11} />{compareSelected ? 'Bandingkan ✓' : '+ Bandingkan'}</button>
       </div>
     </article>
   );
@@ -300,7 +300,7 @@ function Legend({ color, label }) {
   return <div className="mt-1.5 flex items-center gap-2 text-[10px] font-semibold text-slate-600"><span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color }} />{label}</div>;
 }
 
-function HouseDetail({ house, user, isFavorite, onToggleFavorite, minimized, onToggleMinimize, onClose, onBook, flash }) {
+function HouseDetail({ house, user, isFavorite, onToggleFavorite, compareSelected, onToggleCompare, minimized, onToggleMinimize, onClose, onBook, flash }) {
   const [rating, setRating] = useState(5);
   const [lighting, setLighting] = useState(4);
   const [comment, setComment] = useState('');
@@ -342,6 +342,7 @@ function HouseDetail({ house, user, isFavorite, onToggleFavorite, minimized, onT
     return (
       <section className="house-detail-panel absolute right-3 top-[84px] z-[650] flex w-[min(360px,calc(100%-24px))] items-center gap-3 rounded-2xl border border-white bg-white/95 p-3 shadow-[0_12px_42px_rgba(24,51,45,.2)] backdrop-blur-xl transition-all duration-300 sm:right-5">
         <div className="min-w-0 flex-1"><p className="text-[9px] font-extrabold uppercase tracking-wider text-forest">Detail dilipat</p><p className="truncate text-xs font-extrabold text-ink">{house.house_name}</p></div>
+        <button type="button" onClick={onToggleCompare} aria-pressed={compareSelected} className={`whitespace-nowrap rounded-lg px-2.5 py-2 text-[9px] font-extrabold ${compareSelected ? 'bg-forest text-white' : 'bg-mint text-forest'}`}>{compareSelected ? 'Bandingkan ✓' : '+ Bandingkan'}</button>
         <button type="button" onClick={onToggleMinimize} aria-label="Buka kembali panel detail" title="Buka kembali panel detail" className="rounded-xl bg-mint p-2 text-forest transition-all duration-300 hover:bg-forest hover:text-white"><Maximize2 size={16} /></button>
         <button type="button" onClick={onClose} aria-label="Tutup detail kos" title="Tutup detail kos" className="rounded-xl bg-rose-50 p-2 text-rose-600 transition-all duration-300 hover:bg-rose-600 hover:text-white"><X size={16} /></button>
       </section>
@@ -359,6 +360,7 @@ function HouseDetail({ house, user, isFavorite, onToggleFavorite, minimized, onT
       <div className="min-h-0 flex-1 overflow-y-auto p-5">
         <h2 className="text-xl font-extrabold tracking-tight text-ink">{house.house_name}</h2>
         <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500"><MapPin size={13} />{house.address}</p>
+        <button type="button" onClick={onToggleCompare} aria-pressed={compareSelected} className={`mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border py-2.5 text-[11px] font-extrabold transition-all duration-300 ${compareSelected ? 'border-forest bg-forest text-white' : 'border-forest/20 bg-mint text-forest hover:bg-forest hover:text-white'}`}><GitCompareArrows size={14} />{compareSelected ? 'Bandingkan ✓' : '+ Bandingkan kos ini'}</button>
         <p className="mt-4 text-2xl font-extrabold text-forest">{money(house.price_per_month)} <span className="text-xs font-medium text-slate-400">/ bulan</span></p>
         <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
           <DetailFact icon={<BedDouble size={15} />} label="Kamar tersedia" value={`${house.available_rooms} / ${house.total_rooms}`} />
