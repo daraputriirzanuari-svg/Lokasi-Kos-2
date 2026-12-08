@@ -551,12 +551,51 @@ app.get('/api/admin/houses', requireAuth, allowRoles('ADMIN'), asyncHandler(asyn
   res.json(normalizeGeoRows(rows, { location_geojson: 'location' }));
 }));
 
+app.get('/api/owner/security-reports', requireAuth, allowRoles('OWNER'), asyncHandler(async (req, res) => {
+  const [rows] = await pool.execute(
+    `SELECT r.report_id, r.report_title, r.report_description, r.urgency, r.status, r.report_date,
+      r.owner_notice, r.owner_notified_at, r.owner_notice_read, h.house_name, h.address
+     FROM security_reports r
+     JOIN boarding_houses h ON h.house_id = r.house_id
+     WHERE h.owner_id = ? AND r.report_type = 'LAPORAN'
+       AND r.owner_notice IS NOT NULL AND r.owner_notice <> ''
+     ORDER BY r.owner_notified_at DESC, r.report_date DESC`,
+    [req.user.user_id]
+  );
+  res.json(rows);
+}));
+
+app.patch('/api/owner/security-reports/:id/read', requireAuth, allowRoles('OWNER'), asyncHandler(async (req, res) => {
+  const [result] = await pool.execute(
+    `UPDATE security_reports r
+     JOIN boarding_houses h ON h.house_id = r.house_id
+     SET r.owner_notice_read = TRUE
+     WHERE r.report_id = ? AND h.owner_id = ? AND r.report_type = 'LAPORAN'
+       AND r.owner_notice IS NOT NULL AND r.owner_notice <> ''`,
+    [req.params.id, req.user.user_id]
+  );
+  if (!result.affectedRows) {
+    const [rows] = await pool.execute(
+      `SELECT r.report_id FROM security_reports r
+       JOIN boarding_houses h ON h.house_id = r.house_id
+       WHERE r.report_id = ? AND h.owner_id = ? AND r.report_type = 'LAPORAN'
+         AND r.owner_notice IS NOT NULL AND r.owner_notice <> ''`,
+      [req.params.id, req.user.user_id]
+    );
+    if (!rows.length) return res.status(404).json({ message: 'Pemberitahuan tidak ditemukan.' });
+  }
+  res.json({ message: 'Pemberitahuan ditandai sudah dibaca.' });
+}));
+
 app.get('/api/admin/security-reports', requireAuth, allowRoles('ADMIN'), asyncHandler(async (_req, res) => {
   const [rows] = await pool.query(
     `SELECT r.report_id, r.report_title, r.report_description, r.urgency, r.status, r.report_date,
-      h.house_id, h.house_name, u.full_name AS student_name, u.email AS student_email
+      r.owner_notice, r.owner_notified_at, r.owner_notice_read,
+      h.house_id, h.house_name, property_owner.full_name AS owner_name, property_owner.email AS owner_email,
+      u.full_name AS student_name, u.email AS student_email
      FROM security_reports r
      JOIN boarding_houses h ON h.house_id = r.house_id
+     JOIN users property_owner ON property_owner.user_id = h.owner_id
      JOIN users u ON u.user_id = r.user_id
      WHERE r.report_type = 'LAPORAN'
      ORDER BY FIELD(r.status, 'DIPROSES', 'SELESAI'), r.report_date DESC`
@@ -565,12 +604,33 @@ app.get('/api/admin/security-reports', requireAuth, allowRoles('ADMIN'), asyncHa
 }));
 
 app.patch('/api/admin/security-reports/:id', requireAuth, allowRoles('ADMIN'), asyncHandler(async (req, res) => {
-  const status = validEnum(req.body.status, ['DIPROSES', 'SELESAI'], 'status');
-  const [result] = await pool.execute(
-    "UPDATE security_reports SET status = ? WHERE report_id = ? AND report_type = 'LAPORAN'",
-    [status, req.params.id]
-  );
-  if (!result.affectedRows) return res.status(404).json({ message: 'Laporan keamanan tidak ditemukan.' });
+  const hasNotice = Object.prototype.hasOwnProperty.call(req.body, 'owner_notice');
+  const status = req.body.status === undefined ? undefined : validEnum(req.body.status, ['DIPROSES', 'SELESAI'], 'status');
+  if (!hasNotice && !status) return res.status(400).json({ message: 'Status atau pesan pemberitahuan wajib diisi.' });
+  let result;
+  if (hasNotice) {
+    const ownerNotice = typeof req.body.owner_notice === 'string' ? req.body.owner_notice.trim() : '';
+    if (!ownerNotice || ownerNotice.length > 2000) return res.status(400).json({ message: 'Pesan pemberitahuan wajib diisi dan maksimal 2000 karakter.' });
+    [result] = await pool.execute(
+      `UPDATE security_reports
+       SET status = ?, owner_notice = ?, owner_notified_at = CURRENT_TIMESTAMP, owner_notice_read = FALSE
+       WHERE report_id = ? AND report_type = 'LAPORAN'`,
+      [status || 'DIPROSES', ownerNotice, req.params.id]
+    );
+  } else {
+    [result] = await pool.execute(
+      "UPDATE security_reports SET status = ? WHERE report_id = ? AND report_type = 'LAPORAN'",
+      [status, req.params.id]
+    );
+  }
+  if (!result.affectedRows) {
+    const [rows] = await pool.execute(
+      "SELECT report_id FROM security_reports WHERE report_id = ? AND report_type = 'LAPORAN'",
+      [req.params.id]
+    );
+    if (!rows.length) return res.status(404).json({ message: 'Laporan keamanan tidak ditemukan.' });
+  }
+  if (hasNotice) return res.json({ message: `Pemberitahuan berhasil dikirim kepada pemilik kos. Status laporan menjadi ${status === 'SELESAI' ? 'Selesai' : 'Diproses'}.` });
   res.json({ message: `Status laporan diperbarui menjadi ${status === 'SELESAI' ? 'Selesai' : 'Diproses'}.` });
 }));
 

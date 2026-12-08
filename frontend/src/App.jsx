@@ -631,15 +631,27 @@ function OwnerDashboard({ user, onBack, onLogout, flash }) {
   const [houses, setHouses] = useState([]);
   const [zones, setZones] = useState([]);
   const [landmarks, setLandmarks] = useState([]);
+  const [securityNotices, setSecurityNotices] = useState([]);
+  const [noticeReadBusy, setNoticeReadBusy] = useState({});
   const [editing, setEditing] = useState(null);
   const [availabilityBusy, setAvailabilityBusy] = useState({});
   const refresh = useCallback(async () => {
     try {
-      const [houseRes, zoneRes, landmarkRes] = await Promise.all([api.get('/owner/houses'), api.get('/zones'), api.get('/landmarks')]);
-      setHouses(houseRes.data); setZones(zoneRes.data); setLandmarks(landmarkRes.data);
+      const [houseRes, zoneRes, landmarkRes, noticeRes] = await Promise.all([api.get('/owner/houses'), api.get('/zones'), api.get('/landmarks'), api.get('/owner/security-reports')]);
+      setHouses(houseRes.data); setZones(zoneRes.data); setLandmarks(landmarkRes.data); setSecurityNotices(noticeRes.data);
+    } catch (error) { flash(messageFromError(error)); }
+  }, [flash]);
+  const loadSecurityNotices = useCallback(async () => {
+    try {
+      const { data } = await api.get('/owner/security-reports');
+      setSecurityNotices(data);
     } catch (error) { flash(messageFromError(error)); }
   }, [flash]);
   useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    const interval = window.setInterval(loadSecurityNotices, 30000);
+    return () => window.clearInterval(interval);
+  }, [loadSecurityNotices]);
   const remove = async (id) => {
     if (!window.confirm('Hapus data kos ini?')) return;
     try { await api.delete(`/owner/houses/${id}`); flash('Data kos dihapus.'); refresh(); }
@@ -655,6 +667,15 @@ function OwnerDashboard({ user, onBack, onLogout, flash }) {
     } catch (error) { flash(messageFromError(error)); }
     finally { setAvailabilityBusy((current) => ({ ...current, [house.house_id]: false })); }
   };
+  const markNoticeRead = async (reportId) => {
+    setNoticeReadBusy((current) => ({ ...current, [reportId]: true }));
+    try {
+      const { data } = await api.patch(`/owner/security-reports/${reportId}/read`);
+      flash(data.message);
+      await refresh();
+    } catch (error) { flash(messageFromError(error)); }
+    finally { setNoticeReadBusy((current) => ({ ...current, [reportId]: false })); }
+  };
   if (editing) return <><OwnerForm initial={editing === 'new' ? null : editing} zones={zones} landmarks={landmarks} onCancel={() => setEditing(null)} onSaved={() => { setEditing(null); refresh(); flash('Data kos tersimpan.'); }} flash={flash} /></>;
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-canvas">
@@ -662,6 +683,17 @@ function OwnerDashboard({ user, onBack, onLogout, flash }) {
       <main className="mx-auto w-full max-w-6xl flex-1 overflow-y-auto px-4 py-6 sm:px-7">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><p className="text-[10px] font-extrabold uppercase tracking-[.16em] text-forest">Kelola properti</p><h2 className="mt-1 text-2xl font-extrabold tracking-tight text-ink">Daftar kos Anda</h2><p className="mt-1 text-xs text-slate-500">Perbarui informasi dan pantau status moderasi kos.</p></div><button onClick={() => setEditing('new')} className="flex items-center justify-center gap-2 rounded-xl bg-forest px-4 py-3 text-xs font-bold text-white hover:bg-ink"><Plus size={16} /> Tambah kos baru</button></div>
         <div className="mt-6 grid gap-3 sm:grid-cols-3"><StatCard icon={<Building2 size={17} />} label="Total properti" value={houses.length} /><StatCard icon={<Shield size={17} />} label="Menunggu moderasi" value={houses.filter((h) => h.verification_status === 'PENDING').length} /><StatCard icon={<BedDouble size={17} />} label="Kamar tersedia" value={houses.reduce((sum, h) => sum + Number(h.available_rooms || 0), 0)} /></div>
+        <section className="mt-6 rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="text-sm font-extrabold text-ink">Pemberitahuan keamanan</h3><p className="mt-1 text-[10px] text-slate-500">Pesan dari Admin terkait laporan keamanan di kos Anda.</p></div><span className="rounded-full bg-amber-50 px-2.5 py-1 text-[10px] font-extrabold text-amber-700">{securityNotices.filter((notice) => !Number(notice.owner_notice_read)).length} belum dibaca</span></div>
+          {securityNotices.length ? <div className="mt-3 space-y-3">{securityNotices.map((notice) => {
+            const isRead = Boolean(Number(notice.owner_notice_read));
+            return <article key={notice.report_id} className="rounded-xl border border-slate-100 bg-slate-50 p-3">
+              <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><h4 className="text-xs font-extrabold text-ink">{notice.house_name} · {notice.report_title}</h4><p className="mt-1 text-[10px] text-slate-500">{notice.address} · Urgensi {notice.urgency}</p></div><span className={`rounded-full px-2 py-1 text-[9px] font-bold ${isRead ? 'bg-slate-200 text-slate-600' : 'bg-amber-100 text-amber-800'}`}>{isRead ? 'Sudah dibaca' : 'Baru'}</span></div>
+              <p className="mt-2 whitespace-pre-wrap rounded-lg bg-white p-3 text-xs leading-5 text-slate-700">{notice.owner_notice}</p>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2"><span className="text-[9px] text-slate-400">{notice.owner_notified_at ? new Date(notice.owner_notified_at).toLocaleString('id-ID') : ''}</span>{!isRead && <button type="button" disabled={noticeReadBusy[notice.report_id]} onClick={() => markNoticeRead(notice.report_id)} className="rounded-lg bg-forest px-3 py-2 text-[10px] font-bold text-white hover:bg-ink disabled:opacity-50">{noticeReadBusy[notice.report_id] ? 'Memproses...' : 'Tandai sudah dibaca'}</button>}</div>
+            </article>;
+          })}</div> : <p className="mt-3 rounded-xl bg-slate-50 px-4 py-5 text-center text-xs text-slate-400">Belum ada pemberitahuan dari Admin.</p>}
+        </section>
         <div className="mt-6 space-y-3">{houses.length ? houses.map((house) => <div key={house.house_id} className="flex flex-col gap-4 rounded-2xl border border-slate-100 bg-white p-4 shadow-sm sm:flex-row sm:items-center">
           <div className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-xl bg-mint text-forest">{(house.photo_url || house.photos?.[0]?.photo_url) ? <img src={resolvePhotoUrl(house.photo_url || house.photos[0].photo_url)} alt="" className="h-full w-full object-cover" /> : <Building2 size={23} />}</div>
           <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="text-sm font-extrabold text-ink">{house.house_name}</h3><StatusBadge status={house.verification_status} /></div><p className="mt-1 truncate text-xs text-slate-400">{house.address}</p><p className="mt-2 text-xs font-bold text-forest">{money(house.price_per_month)}</p>
@@ -806,6 +838,8 @@ function AdminDashboard({ user, zones, landmarks, onBack, onLogout, flash, reloa
   const [bookings, setBookings] = useState([]);
   const [securityReports, setSecurityReports] = useState([]);
   const [bookingReplies, setBookingReplies] = useState({});
+  const [ownerNoticeDrafts, setOwnerNoticeDrafts] = useState({});
+  const [ownerNoticeBusy, setOwnerNoticeBusy] = useState({});
   const [tab, setTab] = useState('verification');
   const [drawing, setDrawing] = useState('');
   const [points, setPoints] = useState([]);
@@ -841,6 +875,18 @@ function AdminDashboard({ user, zones, landmarks, onBack, onLogout, flash, reloa
       flash(data.message);
       await refresh();
     } catch (error) { flash(messageFromError(error)); }
+  };
+  const sendOwnerNotice = async (id) => {
+    const ownerNotice = String(ownerNoticeDrafts[id] || '').trim();
+    if (!ownerNotice) return flash('Tulis pesan pemberitahuan untuk pemilik kos terlebih dahulu.');
+    setOwnerNoticeBusy((current) => ({ ...current, [id]: true }));
+    try {
+      const { data } = await api.patch(`/admin/security-reports/${id}`, { owner_notice: ownerNotice });
+      setOwnerNoticeDrafts((current) => ({ ...current, [id]: '' }));
+      flash(data.message);
+      await refresh();
+    } catch (error) { flash(messageFromError(error)); }
+    finally { setOwnerNoticeBusy((current) => ({ ...current, [id]: false })); }
   };
   const mapClick = (point) => {
     if (drawing === 'zone') setPoints((old) => [...old, point]);
@@ -885,9 +931,18 @@ function AdminDashboard({ user, zones, landmarks, onBack, onLogout, flash, reloa
         {tab === 'security-reports' && <div className="mt-4 space-y-3">{securityReports.length ? securityReports.map((report) => <article key={report.report_id} className="rounded-2xl border border-slate-100 bg-white p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="text-sm font-extrabold text-ink">{report.report_title}</h3><span className={`rounded-full px-2 py-1 text-[9px] font-extrabold ${report.urgency === 'TINGGI' ? 'bg-rose-50 text-rose-700' : report.urgency === 'SEDANG' ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-600'}`}>Urgensi {report.urgency}</span><BookingStatus status={report.status} /></div>
-              <p className="mt-1 text-xs text-slate-500">{report.house_name} · {report.student_name} ({report.student_email})</p><p className="mt-2 whitespace-pre-wrap rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-600">{report.report_description}</p><p className="mt-2 text-[10px] text-slate-400">{new Date(report.report_date).toLocaleString('id-ID')}</p>
+             <p className="mt-1 text-xs text-slate-500">{report.house_name} · Pemilik: {report.owner_name} ({report.owner_email}) · {report.student_name} ({report.student_email})</p><p className="mt-2 whitespace-pre-wrap rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-600">{report.report_description}</p><p className="mt-2 text-[10px] text-slate-400">{new Date(report.report_date).toLocaleString('id-ID')}</p>
             </div>
             <div className="flex shrink-0 gap-2"><button disabled={report.status === 'DIPROSES'} onClick={() => updateSecurityReport(report.report_id, 'DIPROSES')} className="rounded-lg border border-amber-200 px-3 py-2 text-[10px] font-bold text-amber-700 disabled:opacity-40">Diproses</button><button disabled={report.status === 'SELESAI'} onClick={() => updateSecurityReport(report.report_id, 'SELESAI')} className="rounded-lg bg-forest px-3 py-2 text-[10px] font-bold text-white disabled:opacity-40">Selesai</button></div>
+          </div>
+          {report.owner_notice && <div className="mt-3 rounded-xl border border-forest/10 bg-mint/50 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-[10px] font-extrabold text-forest">Pemberitahuan terakhir untuk pemilik</p><span className="text-[9px] font-semibold text-slate-500">{Number(report.owner_notice_read) ? 'Sudah dibaca pemilik' : 'Belum dibaca pemilik'}</span></div>
+            <p className="mt-1 whitespace-pre-wrap text-xs leading-5 text-slate-700">{report.owner_notice}</p>
+            {report.owner_notified_at && <p className="mt-1 text-[9px] text-slate-400">Dikirim {new Date(report.owner_notified_at).toLocaleString('id-ID')}</p>}
+          </div>}
+          <div className="mt-3 border-t border-slate-100 pt-3">
+            <label className="block text-[10px] font-bold text-slate-600">Pesan pemberitahuan ke Pemilik Kos<textarea value={ownerNoticeDrafts[report.report_id] ?? ''} onChange={(event) => setOwnerNoticeDrafts((current) => ({ ...current, [report.report_id]: event.target.value }))} maxLength={2000} rows="3" placeholder={`Tulis tindak lanjut untuk ${report.owner_name}...`} className="mt-1.5 w-full resize-y rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-normal outline-none transition focus:border-forest focus:ring-2 focus:ring-forest/10" /></label>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2"><span className="text-[9px] text-slate-400">Maksimal 2000 karakter. Status laporan otomatis menjadi Diproses bila belum dipilih.</span><button type="button" disabled={ownerNoticeBusy[report.report_id] || !String(ownerNoticeDrafts[report.report_id] || '').trim()} onClick={() => sendOwnerNotice(report.report_id)} className="rounded-lg bg-forest px-3.5 py-2.5 text-[10px] font-bold text-white hover:bg-ink disabled:cursor-not-allowed disabled:opacity-50">{ownerNoticeBusy[report.report_id] ? 'Mengirim...' : 'Kirim ke Pemilik Kos'}</button></div>
           </div>
         </article>) : <EmptyState text="Belum ada laporan keamanan dari mahasiswa." />}</div>}
         {tab === 'zones' && <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(310px,.7fr)_1.3fr]">

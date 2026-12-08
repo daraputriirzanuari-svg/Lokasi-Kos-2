@@ -26,6 +26,7 @@ Aplikasi WebGIS untuk mencari dan memetakan rumah kos di sekitar Universitas Ban
 - Mengelola zona keamanan dan landmark kampus.
 - Memproses pengajuan survey serta mengirim balasan kepada mahasiswa.
 - Meninjau laporan kondisi keamanan/penerangan jalan dan mengubah statusnya menjadi **Diproses** atau **Selesai**.
+- Mengirim pemberitahuan tindak lanjut laporan keamanan dari Admin kepada pemilik kos; pemilik dapat melihat dan menandai pesan sudah dibaca di dashboard.
 
 Laporan keamanan mahasiswa dan ulasan rating merupakan jenis data yang berbeda pada tabel `security_reports`. Fasilitas sekitar kos adalah data sampel presentasi pada tabel `surrounding_facilities`; koordinatnya merupakan contoh area Balunijuk dan dapat diperbarui sesuai survei lapangan.
 
@@ -63,7 +64,7 @@ Laporan keamanan mahasiswa dan ulasan rating merupakan jenis data yang berbeda p
 2. Pilih menu **Import**, pilih `backend/database_full.sql`, kemudian jalankan proses impor.
 3. Skrip akan membuat database `pemetaan_kos_ubb_new` dan tabel-tabel aplikasi. **Perhatian:** skrip menghapus dan membuat ulang tabel aplikasi yang ada, sehingga data lama pada tabel tersebut akan hilang. Cadangkan data terlebih dahulu jika diperlukan.
 
-Jika database WebGIS sudah berisi data yang ingin dipertahankan, jangan impor skrip reset tersebut. Jalankan migrasi yang belum diterapkan satu kali pada database yang sudah ada: `backend/migrations/upgrade_security_reports_facilities.sql` untuk kondisi jalan, jenis/status laporan, dan fasilitas sampel; `backend/migrations/add_kos_photos.sql` untuk galeri foto kos; serta `backend/migrations/setup_multi_owner_accounts.sql` untuk menyiapkan akun demo dan pemilik kos yang berbeda. Migrasi akun demo aman dijalankan ulang dan akan mengatur ulang sandi akun demo ke kredensial yang dicantumkan di bawah.
+Jika database WebGIS sudah berisi data yang ingin dipertahankan, jangan impor skrip reset tersebut. Jalankan migrasi yang belum diterapkan satu kali pada database yang sudah ada: `backend/migrations/upgrade_security_reports_facilities.sql` untuk kondisi jalan, jenis/status laporan, dan fasilitas sampel; `backend/migrations/add_owner_security_notices.sql` untuk kolom pemberitahuan keamanan; `backend/migrations/add_kos_photos.sql` untuk galeri foto kos; serta `backend/migrations/setup_multi_owner_accounts.sql` untuk menyiapkan akun demo dan pemilik kos yang berbeda. Migrasi akun demo aman dijalankan ulang dan akan mengatur ulang sandi akun demo ke kredensial yang dicantumkan di bawah.
 
 ### Konfigurasi backend
 
