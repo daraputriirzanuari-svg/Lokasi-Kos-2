@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownRight, ArrowLeft, ArrowRight, BedDouble, Bell, Building2, Check, ChevronDown, ChevronUp, Clock3,
-  GitCompareArrows, Heart, LocateFixed, LogIn, LogOut, Mail, MapPin, MessageCircle,
+  Eye, EyeOff, GitCompareArrows, Heart, LocateFixed, LogIn, LogOut, Mail, MapPin, MessageCircle,
   Maximize2, Minus, Plus, Search, Shield, ShieldCheck, SlidersHorizontal, Star, Trash2, X, Minimize2
 } from 'lucide-react';
 import api, { messageFromError } from './api.js';
@@ -166,7 +166,7 @@ function App() {
     ? current.filter((id) => id !== house.house_id)
     : current.length >= 3 ? (flash('Anda dapat membandingkan maksimal 3 kos.'), current) : [...current, house.house_id]);
 
-  if (page === 'auth') return <><AuthPage mode={authMode} setMode={setAuthMode} onLogin={onLogin} onGuest={() => setPage('map')} flash={flash} /><Toast message={notice} /></>;
+  if (page === 'auth') return <><AuthPage mode={authMode} setMode={setAuthMode} onLogin={onLogin} flash={flash} /><Toast message={notice} /></>;
   if (page === 'owner' && user?.role === 'OWNER') {
     return <><OwnerDashboard user={user} onBack={() => setPage('map')} onLogout={logout} flash={flash} /><Toast message={notice} /></>;
   }
@@ -545,24 +545,29 @@ function DetailFact({ icon, label, value }) {
   return <div className="rounded-xl bg-slate-50 p-2.5"><div className="flex items-center gap-1.5 text-forest">{icon}<span className="text-[9px] font-semibold text-slate-400">{label}</span></div><p className="mt-1.5 text-[10px] font-extrabold text-ink">{value}</p></div>;
 }
 
-function AuthPage({ mode, setMode, onLogin, onGuest, flash }) {
+function AuthPage({ mode, setMode, onLogin, flash }) {
   const [form, setForm] = useState({ full_name: '', email: '', password: '', phone_number: '', role: 'STUDENT' });
   const [busy, setBusy] = useState(false);
-  const demo = {
-    ADMIN: { email: 'admin@ubb.test', password: 'password' },
-    OWNER: { email: 'owner@ubb.test', password: 'password' },
-    STUDENT: { email: 'student@ubb.test', password: 'password' }
-  };
+  const [showPassword, setShowPassword] = useState(false);
+  const [showDemoAccounts, setShowDemoAccounts] = useState(false);
+  const demoAccounts = [
+    { label: 'Admin', email: 'admin@ubb.test', password: 'AdminUBB#2026' },
+    { label: 'Owner 1', email: 'owner@ubb.test', password: 'OwnerSatu#2026' },
+    { label: 'Owner 2', email: 'ratna.owner@ubb.test', password: 'OwnerDua#2026' },
+    { label: 'Owner 3', email: 'hendra.owner@ubb.test', password: 'OwnerTiga#2026' },
+    { label: 'Owner 4', email: 'sumiati.owner@ubb.test', password: 'OwnerEmpat#2026' },
+    { label: 'Owner 5', email: 'rusli.owner@ubb.test', password: 'OwnerLima#2026' },
+    { label: 'Mahasiswa', email: 'student@ubb.test', password: 'Mahasiswa#2026' }
+  ];
   const submit = async (event) => {
     event.preventDefault();
     setBusy(true);
     try {
-      const { data } = await api.post(`/auth/${mode}`, mode === 'login' ? { email: form.email, password: form.password } : form);
+      const { data } = await api.post(mode === 'login' ? '/login' : '/auth/register', mode === 'login' ? { email: form.email, password: form.password } : form);
       onLogin(data);
     } catch (error) { flash(messageFromError(error)); }
     finally { setBusy(false); }
   };
-  const useDemo = (role) => { setForm({ ...form, ...demo[role] }); };
   return (
     <div className="flex min-h-screen items-center justify-center bg-[#edf3ef] p-4">
       <div className="grid w-full max-w-[920px] overflow-hidden rounded-[26px] bg-white shadow-card md:grid-cols-[.9fr_1.1fr]">
@@ -574,6 +579,11 @@ function AuthPage({ mode, setMode, onLogin, onGuest, flash }) {
         </div>
         <div className="p-6 sm:p-10">
           <div className="mb-7 flex items-center gap-2 text-xs font-semibold text-slate-400"><MapPin size={14} /> PetaKos UBB · Balunijuk</div>
+          <div className="mb-6 grid grid-cols-2 rounded-xl bg-slate-100 p-1" role="tablist" aria-label="Autentikasi">
+            {[['login', 'Masuk'], ['register', 'Daftar Akun']].map(([tab, label]) => (
+              <button key={tab} type="button" role="tab" aria-selected={mode === tab} onClick={() => setMode(tab)} className={`rounded-lg py-2.5 text-xs font-extrabold transition ${mode === tab ? 'bg-white text-forest shadow-sm' : 'text-slate-500 hover:text-ink'}`}>{label}</button>
+            ))}
+          </div>
           <p className="text-[10px] font-extrabold uppercase tracking-[.16em] text-forest">{mode === 'login' ? 'Selamat datang kembali' : 'Bergabung bersama kami'}</p>
           <h2 className="mt-1 text-2xl font-extrabold tracking-tight text-ink">{mode === 'login' ? 'Masuk ke akun Anda' : 'Buat akun baru'}</h2>
           <form onSubmit={submit} className="mt-6 space-y-3">
@@ -583,16 +593,26 @@ function AuthPage({ mode, setMode, onLogin, onGuest, flash }) {
               <label className="block text-[11px] font-bold text-slate-600">Daftar sebagai<select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-3 text-xs font-normal outline-none focus:border-forest"><option value="STUDENT">Mahasiswa</option><option value="OWNER">Pemilik kos</option></select></label>
             </>}
             <Field label="Email" type="email" value={form.email} onChange={(v) => setForm({ ...form, email: v })} required placeholder="nama@email.com" />
-            <Field label="Kata sandi" type="password" value={form.password} onChange={(v) => setForm({ ...form, password: v })} required placeholder={mode === 'register' ? 'Minimal 8 karakter' : 'Kata sandi Anda'} />
+            <label className="block text-[11px] font-bold text-slate-600">Kata sandi
+              <span className="relative mt-1.5 block">
+                <input type={showPassword ? 'text' : 'password'} required minLength={mode === 'register' ? 8 : undefined} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder={mode === 'register' ? 'Minimal 8 karakter' : 'Kata sandi Anda'} className="w-full rounded-xl border border-slate-200 px-3.5 py-3 pr-11 text-xs font-normal outline-none transition focus:border-forest focus:ring-2 focus:ring-forest/10" />
+                <button type="button" onClick={() => setShowPassword((visible) => !visible)} aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'} className="absolute inset-y-0 right-0 grid w-11 place-items-center text-slate-400 hover:text-forest">{showPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button>
+              </span>
+            </label>
             <button disabled={busy} className="mt-2 w-full rounded-xl bg-forest py-3.5 text-xs font-extrabold text-white hover:bg-ink disabled:opacity-50">{busy ? 'Memproses...' : mode === 'login' ? 'Masuk' : 'Buat akun'}</button>
           </form>
-          {mode === 'login' && <button type="button" onClick={onGuest} className="mt-2 w-full rounded-xl border border-slate-200 bg-white py-3 text-xs font-bold text-slate-600 transition-all duration-300 hover:border-forest hover:text-forest">Masuk sebagai Tamu (Lihat Peta)</button>}
-          <p className="mt-4 text-center text-xs text-slate-500">{mode === 'login' ? 'Belum memiliki akun?' : 'Sudah memiliki akun?'} <button onClick={() => setMode(mode === 'login' ? 'register' : 'login')} className="font-bold text-forest">{mode === 'login' ? 'Daftar' : 'Masuk'}</button></p>
-          <div className="mt-6 border-t border-slate-100 pt-4">
-            <p className="text-center text-[9px] font-extrabold uppercase tracking-[.14em] text-slate-400">Akun demo · kata sandi: password</p>
-            <div className="mt-2.5 grid grid-cols-3 gap-2">{Object.keys(demo).map((role) => <button key={role} onClick={() => useDemo(role)} className="rounded-xl border border-slate-200 px-2 py-2.5 text-[10px] font-bold text-slate-600 hover:border-forest hover:text-forest">{role === 'ADMIN' ? 'Admin' : role === 'OWNER' ? 'Owner' : 'Student'}</button>)}</div>
-            <p className="mt-2 text-center text-[9px] text-slate-400">Isi otomatis; tekan Masuk untuk melanjutkan.</p>
-          </div>
+          {mode === 'login' && <div className="mt-6 border-t border-slate-100 pt-4">
+            <button type="button" aria-expanded={showDemoAccounts} onClick={() => setShowDemoAccounts((visible) => !visible)} className="flex w-full items-center justify-between rounded-xl px-1 py-2 text-left text-xs font-extrabold text-slate-600 hover:text-forest">
+              <span>Akun demo untuk penguji</span>{showDemoAccounts ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+            </button>
+            {showDemoAccounts && <div className="mt-2 space-y-2">
+              {demoAccounts.map(({ label, email, password }) => <div key={email} className="grid grid-cols-[68px_1fr] gap-x-2 rounded-lg bg-slate-50 px-3 py-2 text-[10px]">
+                <span className="row-span-2 self-center font-extrabold text-forest">{label}</span>
+                <span className="break-all font-medium text-slate-600">{email}</span>
+                <span className="font-mono text-slate-500">{password}</span>
+              </div>)}
+            </div>}
+          </div>}
         </div>
       </div>
     </div>

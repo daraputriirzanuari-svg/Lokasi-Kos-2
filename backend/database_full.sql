@@ -148,16 +148,15 @@ CREATE TABLE booking_requests (
   CONSTRAINT fk_bookings_student FOREIGN KEY (student_id) REFERENCES users (user_id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- Demo password for all accounts: password
--- Replace demo credentials before exposing this database publicly.
+-- Demo accounts use distinct bcrypt-hashed passwords; replace credentials before public deployment.
 INSERT INTO users (user_id, full_name, email, password, phone_number, role, is_verified) VALUES
-(1, 'Bapak Subakti', 'owner@ubb.test', '$2a$10$VRhRrHfHA05aeN5VNlHdBO5yzVBr8nDKjWu0uZVZzGwcarez0I6le', '081234567890', 'OWNER', TRUE),
-(2, 'Ibu Ratna', 'ratna.owner@ubb.test', '$2a$10$VRhRrHfHA05aeN5VNlHdBO5yzVBr8nDKjWu0uZVZzGwcarez0I6le', '089876543210', 'OWNER', TRUE),
-(3, 'Bapak Hendra', 'hendra.owner@ubb.test', '$2a$10$VRhRrHfHA05aeN5VNlHdBO5yzVBr8nDKjWu0uZVZzGwcarez0I6le', '081311112222', 'OWNER', TRUE),
-(4, 'Ibu Sumiati', 'sumiati.owner@ubb.test', '$2a$10$VRhRrHfHA05aeN5VNlHdBO5yzVBr8nDKjWu0uZVZzGwcarez0I6le', '085233334444', 'OWNER', TRUE),
-(5, 'Bapak Rusli', 'rusli.owner@ubb.test', '$2a$10$VRhRrHfHA05aeN5VNlHdBO5yzVBr8nDKjWu0uZVZzGwcarez0I6le', '081955556666', 'OWNER', TRUE),
-(6, 'Administrator WebGIS', 'admin@ubb.test', '$2a$10$VRhRrHfHA05aeN5VNlHdBO5yzVBr8nDKjWu0uZVZzGwcarez0I6le', '081200000001', 'ADMIN', TRUE),
-(7, 'Mahasiswa Demo', 'student@ubb.test', '$2a$10$VRhRrHfHA05aeN5VNlHdBO5yzVBr8nDKjWu0uZVZzGwcarez0I6le', '081200000002', 'STUDENT', TRUE);
+(1, 'Bapak Subakti', 'owner@ubb.test', '$2a$10$FzEaNtvNj2BD05DRqfBYSuTX9TWGpnpAMznZewDYEBehcOdU0F7Du', '081234567890', 'OWNER', TRUE),
+(2, 'Ibu Ratna', 'ratna.owner@ubb.test', '$2a$10$loA8E5kqMoBsvqfqgAArJuR5HtZV/Z9PSXtL.8y2soRZu0fLOWaeS', '089876543210', 'OWNER', TRUE),
+(3, 'Bapak Hendra', 'hendra.owner@ubb.test', '$2a$10$tFJVFWxo/xfZwBne.Pj6geBkiLNQLww0JpR6bne/MezkPoTqskBUO', '081311112222', 'OWNER', TRUE),
+(4, 'Ibu Sumiati', 'sumiati.owner@ubb.test', '$2a$10$.8mE2HhPAT9uu6P0TqP09OVNl99RlrHqCFGf/DSK9rRhJog4i7XKO', '085233334444', 'OWNER', TRUE),
+(5, 'Bapak Rusli', 'rusli.owner@ubb.test', '$2a$10$aXhv0k.QDcBF8XcOlDjbU.RQThY17XNP/MPXDHBwCbhTsdae8v18.', '081955556666', 'OWNER', TRUE),
+(6, 'Administrator WebGIS', 'admin@ubb.test', '$2a$10$DlZb4jlA4GpbGPjp6XsRIumpXBNSWVOryLJ3BIcIKYlWUAhqRZOSy', '081200000001', 'ADMIN', TRUE),
+(7, 'Mahasiswa Demo', 'student@ubb.test', '$2a$10$9orzpWKeSgVCI9KvcFk7CusimwZEFQmNfIhdXiHgEiWgmUXYOyDr2', '081200000002', 'STUDENT', TRUE);
 
 -- Adjacent, non-overlapping rectangular zones around the UBB gate (-2.0625, 106.0755).
 INSERT INTO safe_zones (zone_id, zone_name, security_level, lighting_condition, description, boundary) VALUES

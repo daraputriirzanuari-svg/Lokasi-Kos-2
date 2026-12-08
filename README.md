@@ -63,7 +63,7 @@ Laporan keamanan mahasiswa dan ulasan rating merupakan jenis data yang berbeda p
 2. Pilih menu **Import**, pilih `backend/database_full.sql`, kemudian jalankan proses impor.
 3. Skrip akan membuat database `pemetaan_kos_ubb_new` dan tabel-tabel aplikasi. **Perhatian:** skrip menghapus dan membuat ulang tabel aplikasi yang ada, sehingga data lama pada tabel tersebut akan hilang. Cadangkan data terlebih dahulu jika diperlukan.
 
-Jika database WebGIS sudah berisi data yang ingin dipertahankan, jangan impor skrip reset tersebut. Jalankan migrasi yang belum diterapkan satu kali pada database yang sudah ada: `backend/migrations/upgrade_security_reports_facilities.sql` untuk kondisi jalan, jenis/status laporan, dan fasilitas sampel; kemudian `backend/migrations/add_kos_photos.sql` untuk galeri foto kos.
+Jika database WebGIS sudah berisi data yang ingin dipertahankan, jangan impor skrip reset tersebut. Jalankan migrasi yang belum diterapkan satu kali pada database yang sudah ada: `backend/migrations/upgrade_security_reports_facilities.sql` untuk kondisi jalan, jenis/status laporan, dan fasilitas sampel; `backend/migrations/add_kos_photos.sql` untuk galeri foto kos; serta `backend/migrations/setup_multi_owner_accounts.sql` untuk menyiapkan akun demo dan pemilik kos yang berbeda. Migrasi akun demo aman dijalankan ulang dan akan mengatur ulang sandi akun demo ke kredensial yang dicantumkan di bawah.
 
 ### Konfigurasi backend
 
@@ -117,12 +117,16 @@ Pastikan MySQL dan server backend tetap berjalan saat menggunakan frontend. Term
 
 ## Akun Demo
 
-Semua akun demo di bawah menggunakan kata sandi **`password`**, sesuai data pada `backend/database_full.sql`.
+Setiap akun demo memiliki kata sandi berbeda. Data ini tersedia langsung pada `backend/database_full.sql`; untuk database lama, jalankan `backend/migrations/setup_multi_owner_accounts.sql`.
 
 | Peran | Email | Kata sandi |
 |---|---|---|
-| Admin | `admin@ubb.test` | `password` |
-| Owner | `owner@ubb.test` | `password` |
-| Student / Mahasiswa | `student@ubb.test` | `password` |
+| Admin | `admin@ubb.test` | `AdminUBB#2026` |
+| Owner 1 | `owner@ubb.test` | `OwnerSatu#2026` |
+| Owner 2 | `ratna.owner@ubb.test` | `OwnerDua#2026` |
+| Owner 3 | `hendra.owner@ubb.test` | `OwnerTiga#2026` |
+| Owner 4 | `sumiati.owner@ubb.test` | `OwnerEmpat#2026` |
+| Owner 5 | `rusli.owner@ubb.test` | `OwnerLima#2026` |
+| Mahasiswa | `student@ubb.test` | `Mahasiswa#2026` |
 
-Seed juga menyediakan beberapa akun Owner tambahan: `ratna.owner@ubb.test`, `hendra.owner@ubb.test`, `sumiati.owner@ubb.test`, dan `rusli.owner@ubb.test`. Kata sandinya sama. Akun demo ditujukan untuk pengujian lokal; jangan gunakan konfigurasi atau kredensial demo untuk deployment publik.
+Akun Owner mengelola kelompok kos yang berbeda. Login memerlukan email dan kata sandi; pendaftaran akun baru tersedia untuk Mahasiswa dan Pemilik Kos. Endpoint login tersedia di `POST /api/login` dan kompatibel dengan `POST /api/auth/login`. Akun demo hanya untuk pengujian lokal; jangan gunakan kredensial demo untuk deployment publik.

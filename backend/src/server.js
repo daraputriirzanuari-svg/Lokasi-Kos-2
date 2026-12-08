@@ -137,7 +137,7 @@ app.get('/api/health', asyncHandler(async (_req, res) => {
 
 app.post('/api/auth/register', asyncHandler(async (req, res) => {
   const { full_name, email, password, phone_number, role = 'STUDENT' } = req.body;
-  if (!full_name || !email || !password || password.length < 8) return res.status(400).json({ message: 'Nama, email, dan kata sandi minimal 8 karakter wajib diisi.' });
+  if (typeof full_name !== 'string' || !full_name.trim() || typeof email !== 'string' || !email.trim() || typeof password !== 'string' || password.length < 8) return res.status(400).json({ message: 'Nama, email, dan kata sandi minimal 8 karakter wajib diisi.' });
   if (!['STUDENT', 'OWNER'].includes(role)) return res.status(400).json({ message: 'Pendaftaran hanya tersedia untuk mahasiswa dan pemilik kos.' });
   const hash = await bcrypt.hash(password, 10);
   try {
@@ -152,14 +152,17 @@ app.post('/api/auth/register', asyncHandler(async (req, res) => {
   }
 }));
 
-app.post('/api/auth/login', asyncHandler(async (req, res) => {
+const loginHandler = asyncHandler(async (req, res) => {
   const { email, password } = req.body;
-  if (!email || !password) return res.status(400).json({ message: 'Email dan kata sandi wajib diisi.' });
+  if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) return res.status(400).json({ message: 'Email dan kata sandi wajib diisi.' });
   const [rows] = await pool.execute('SELECT user_id, full_name, email, password, role FROM users WHERE email = ?', [email.trim().toLowerCase()]);
   if (!rows.length || !(await bcrypt.compare(password, rows[0].password))) return res.status(401).json({ message: 'Email atau kata sandi salah.' });
   const { password: _password, ...user } = rows[0];
   sendToken(res, user);
-}));
+});
+
+app.post('/api/login', loginHandler);
+app.post('/api/auth/login', loginHandler);
 
 function sendToken(res, user) {
   const token = jwt.sign({ user_id: user.user_id, role: user.role, full_name: user.full_name }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN || '1d' });
