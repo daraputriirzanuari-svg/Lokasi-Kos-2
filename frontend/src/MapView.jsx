@@ -36,7 +36,9 @@ const basemaps = {
 };
 
 function MapClick({ onClick }) {
-  useMapEvents({ click: (event) => onClick?.([event.latlng.lng, event.latlng.lat]) });
+  const onClickRef = useRef(onClick);
+  onClickRef.current = onClick;
+  useMapEvents({ click: (event) => onClickRef.current?.([event.latlng.lng, event.latlng.lat]) });
   return null;
 }
 
@@ -146,15 +148,25 @@ export default function MapView({
               const points = zone.boundary?.coordinates?.[0]?.map(([lng, lat]) => [lat, lng]) || [];
               if (!points.length) return null;
               return (
-                <Polygon key={zone.zone_id} positions={points} pathOptions={{
-                  color: zoneColors[zone.security_level], fillColor: zoneColors[zone.security_level], fillOpacity: 0.19, weight: 2
-                }}>
-                  <Popup>
-                    <strong>{zone.zone_name}</strong><br />
-                    Keamanan: {zone.security_level}<br />
-                    Penerangan: {zone.lighting_condition}<br />
-                    {zone.description}
-                  </Popup>
+                <Polygon
+                  key={zone.zone_id}
+                  positions={points}
+                  interactive={!onMapClick}
+                  pathOptions={{
+                    color: zoneColors[zone.security_level],
+                    fillColor: zoneColors[zone.security_level],
+                    fillOpacity: 0.19,
+                    weight: 2
+                  }}
+                >
+                  {!onMapClick && (
+                    <Popup>
+                      <strong>{zone.zone_name}</strong><br />
+                      Keamanan: {zone.security_level}<br />
+                      Penerangan: {zone.lighting_condition}<br />
+                      {zone.description}
+                    </Popup>
+                  )}
                 </Polygon>
               );
             })}
